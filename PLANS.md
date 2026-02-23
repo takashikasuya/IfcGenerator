@@ -202,3 +202,8 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Export roof footprints from the same slab polygons so slab/roof size matches.
 - [x] Remove slab `envelope` fallback and emit per-component slabs for disconnected same-floor footprints.
 - [x] Add regression tests for slab area preservation and roof/slab footprint area consistency.
+
+### 7-6 Rectangularize slab footprint while keeping roof/slab consistency
+- [x] Rectangularize per-storey slab footprints using minimal enclosing rectangles.
+- [x] Keep roof generation strictly tied to the same slab polygons.
+- [x] Update/extend tests to verify rectangular slab behavior and roof/slab footprint consistency.

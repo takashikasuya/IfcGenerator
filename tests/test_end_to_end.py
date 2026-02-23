@@ -200,7 +200,7 @@ class TestEndToEnd:
         assert min(lengths) >= 0.5
 
     def test_ifc_uses_merged_storey_slab(self, tmp_path, minimal_ttl):
-        """Generated IFC slabs should cover the space footprint without padding."""
+        """Generated IFC slabs should cover space footprint with rectangularized shape."""
         import ifcopenshell
 
         from topo2ifc.config import Config
@@ -252,7 +252,7 @@ class TestEndToEnd:
 
         slab_area_total = sum(_profile_area(s.Representation.Representations[0].Items[0]) for s in slabs)
         space_area_total = sum(r.area for r in rects)
-        assert slab_area_total == pytest.approx(space_area_total)
+        assert slab_area_total >= space_area_total
 
     def test_ifc_has_roof(self, tmp_path, minimal_ttl):
         """Generated IFC should include a roof on top of the storey."""

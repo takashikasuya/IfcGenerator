@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 
@@ -28,7 +28,12 @@ def extract_slabs(
     slab_thickness: float = 0.15,
     space_elevations: Optional[dict[str, float]] = None,
 ) -> list[SlabSpec]:
-    """Return merged storey slabs (one slab per elevation group)."""
+    """Return one rectangularized slab per elevation group.
+
+    The slab footprint is the minimum rotated rectangle that encloses the
+    merged same-storey space polygons, which keeps slab/roof geometry close to
+    a rectangular shape while still covering all spaces.
+    """
     space_elevations = space_elevations or {}
     grouped: dict[float, list[Polygon]] = {}
     for sid, poly in polygons.items():
@@ -38,21 +43,19 @@ def extract_slabs(
     slabs: list[SlabSpec] = []
     for elev, polys in grouped.items():
         merged = unary_union(polys)
-        if isinstance(merged, Polygon):
-            components = [merged]
-        elif isinstance(merged, MultiPolygon):
-            components = list(merged.geoms)
-        else:
+        if merged.is_empty:
             continue
-        for idx, slab_poly in enumerate(components, start=1):
-            slabs.append(
-                SlabSpec(
-                    space_id=f"__floor__{elev:.3f}_{idx}",
-                    polygon=slab_poly,
-                    elevation=elev,
-                    thickness=slab_thickness,
-                )
+        slab_poly = merged.minimum_rotated_rectangle
+        if not isinstance(slab_poly, Polygon):
+            slab_poly = merged.envelope
+        slabs.append(
+            SlabSpec(
+                space_id=f"__floor__{elev:.3f}",
+                polygon=slab_poly,
+                elevation=elev,
+                thickness=slab_thickness,
             )
+        )
     return slabs
 
 

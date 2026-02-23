@@ -56,16 +56,14 @@ class HeuristicSolver(LayoutSolverBase):
         y_offset = max((r.height for r in preplaced), default=0.0)
         sparse_topology = not topo.adjacent_pairs() and not topo.connected_pairs()
         if sparse_topology:
-            rects = self._compact_grid_placement(topo, order, y_offset=(0.0 if preplaced else y_offset))
-            if preplaced and rects:
-                # Avoid a large empty band below sparse rooms by laying them out
-                # to the right of preplaced cores on the same baseline.
-                core_min_x = min(r.x for r in preplaced)
-                core_max_x = max(r.x2 for r in preplaced)
-                room_min_x = min(r.x for r in rects)
-                shift_x = (core_max_x - core_min_x) - room_min_x
-                for r in rects:
-                    r.x = round(r.x + shift_x, 4)
+            # For sparse/disconnected layouts, include core spaces in the same
+            # grid optimization to avoid large void bands around a preplaced
+            # core strip.
+            if preplaced:
+                order = [r.space_id for r in preplaced] + order
+                preplaced = []
+                y_offset = 0.0
+            rects = self._compact_grid_placement(topo, order, y_offset=y_offset)
         else:
             rects = self._initial_placement(topo, order, y_offset=y_offset)
         rects = preplaced + rects
@@ -347,12 +345,25 @@ class HeuristicSolver(LayoutSolverBase):
             h = max(grid, round(h / grid) * grid)
             dims[sid] = (w, h)
 
-        # For small sparse sets, keep one shelf to avoid L-shaped interior voids.
-        if len(order) <= 4:
-            n_cols = len(order)
-        else:
-            n_cols = max(1, math.ceil(math.sqrt(len(order))))
-        rows = [order[i:i + n_cols] for i in range(0, len(order), n_cols)]
+        best_rows: list[list[str]] = []
+        best_score = float("inf")
+        for n_cols in range(1, len(order) + 1):
+            rows = [order[i:i + n_cols] for i in range(0, len(order), n_cols)]
+            row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
+            row_heights = [max(dims[sid][1] for sid in row) for row in rows]
+            total_w = max(row_widths) if row_widths else 0.0
+            total_h = sum(row_heights)
+            if total_w <= 0.0 or total_h <= 0.0:
+                continue
+            aspect = max(total_w, total_h) / min(total_w, total_h)
+            # Prefer near-square footprint, then better fill ratio.
+            fill = sum(dims[sid][0] * dims[sid][1] for sid in order) / (total_w * total_h)
+            score = abs(aspect - 1.0) + 0.15 * (1.0 - fill)
+            if score < best_score:
+                best_score = score
+                best_rows = rows
+
+        rows = best_rows or [order]
         row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
         row_heights = [max(dims[sid][1] for sid in row) for row in rows]
 

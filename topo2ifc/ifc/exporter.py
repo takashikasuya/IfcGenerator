@@ -183,6 +183,8 @@ class IfcExporter:
         if self.cfg.solver.multi_storey_mode:
             core_rects = self._collect_vertical_core_rects(spaces, rect_by_id)
             for core_type, _, rect, spec in core_rects:
+                if core_type != "elevator":
+                    continue
                 ifc_elem = self._create_vertical_circulation_element(core_type, spec, rect, body_ctx)
                 ifcopenshell.api.run(
                     "spatial.assign_container",

@@ -211,3 +211,8 @@ AI agents must read this file before starting work and mark each task `[x]` when
 ### 7-7 Reduce sparse-layout voids while preserving roof/slab match
 - [x] Improve sparse layout placement so preplaced cores do not create a large empty bottom band.
 - [x] Add regression tests for sparse core layout fill ratio and roof/slab profile-coordinate matching.
+
+### 7-8 Treat stairs as spaces and improve layout aspect ratio
+- [x] Stop exporting stair spaces as `IfcStair`; represent them via `IfcSpace` only.
+- [x] Improve sparse/disconnected layout packing to avoid highly elongated floor plates.
+- [x] Update vertical-circulation and CLI tests for the new stair representation.

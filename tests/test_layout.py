@@ -102,15 +102,21 @@ class TestHeuristicSolver:
         aspect = max(total_w, total_h) / max(1e-9, min(total_w, total_h))
         assert aspect <= 2.2
 
-    def test_sparse_three_rooms_use_single_shelf_without_interior_hole(self):
+    def test_sparse_three_rooms_are_not_extremely_elongated(self):
         topo = TopologyGraph()
         topo.add_space(SpaceSpec("r1", area_target=20.0))
         topo.add_space(SpaceSpec("r2", area_target=20.0))
         topo.add_space(SpaceSpec("r3", area_target=20.0))
 
         rects = HeuristicSolver(SolverConfig(seed=7)).solve(topo)
-        ys = {round(r.y, 6) for r in rects}
-        assert len(ys) == 1
+        min_x = min(r.x for r in rects)
+        min_y = min(r.y for r in rects)
+        max_x = max(r.x2 for r in rects)
+        max_y = max(r.y2 for r in rects)
+        w = max_x - min_x
+        h = max_y - min_y
+        aspect = max(w, h) / max(1e-9, min(w, h))
+        assert aspect <= 2.0
 
     def test_sparse_core_layout_avoids_large_empty_bottom_band(self):
         topo = TopologyGraph.from_parts(

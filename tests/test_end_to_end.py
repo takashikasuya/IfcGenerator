@@ -22,7 +22,7 @@ class TestEndToEnd:
         """Full pipeline: minimal.ttl → out.ifc."""
         import ifcopenshell
 
-        from topo2ifc.config import Config
+        from topo2ifc.config import Config, SolverConfig
         from topo2ifc.geometry.doors import extract_doors
         from topo2ifc.geometry.slabs import extract_slabs
         from topo2ifc.geometry.walls import extract_walls
@@ -103,7 +103,7 @@ class TestEndToEnd:
         """Generated IFC should contain IfcWall and IfcSlab entities."""
         import ifcopenshell
 
-        from topo2ifc.config import Config
+        from topo2ifc.config import Config, SolverConfig
         from topo2ifc.geometry.doors import extract_doors
         from topo2ifc.geometry.slabs import extract_slabs
         from topo2ifc.geometry.walls import extract_walls
@@ -117,7 +117,7 @@ class TestEndToEnd:
         g = loader.load()
         spaces = loader.extract_spaces(g)
         topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
-        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        rects = snap_to_grid(HeuristicSolver(SolverConfig(multi_storey_mode=True)).solve(topo))
         polygons = to_shapely_polygons(rects)
 
         out = tmp_path / "out.ifc"
@@ -754,6 +754,59 @@ class TestMultiStoreyEndToEnd:
                 walls_by_storey[storey.GlobalId] = count
 
         assert len(walls_by_storey) >= 2
+
+    def test_two_storey_slab_areas_are_equal_across_storeys(self, tmp_path):
+        """Multi-storey slabs should use the same footprint area on each floor."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config, SolverConfig
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        def _profile_area(solid) -> float:
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            pts = swept.OuterCurve.Points
+            coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+            if coords and coords[0] != coords[-1]:
+                coords.append(coords[0])
+            area2 = 0.0
+            for i in range(len(coords) - 1):
+                x1, y1 = coords[i]
+                x2, y2 = coords[i + 1]
+                area2 += x1 * y2 - x2 * y1
+            return abs(area2) * 0.5
+
+        ttl = FIXTURES / "two_storey.ttl"
+        loader = RDFLoader(ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver(SolverConfig(multi_storey_mode=True)).solve(topo))
+        polygons = to_shapely_polygons(rects)
+        space_elevations = {sp.space_id: (sp.storey_elevation or 0.0) for sp in spaces}
+
+        out = tmp_path / "two_storey_slab_equal.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons, space_elevations=space_elevations),
+            extract_slabs(polygons, space_elevations=space_elevations),
+            extract_doors(polygons, topo.connected_pairs(), space_elevations=space_elevations),
+            out,
+        )
+
+        ifc2 = ifcopenshell.open(str(out))
+        slab_areas = sorted(_profile_area(s.Representation.Representations[0].Items[0]) for s in ifc2.by_type("IfcSlab"))
+        assert len(slab_areas) >= 2
+        assert max(slab_areas) == pytest.approx(min(slab_areas))
 
     def test_single_storey_mode_preserves_storey_label(self, tmp_path):
         """Single-storey mode should keep a meaningful storey name from RDF."""

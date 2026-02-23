@@ -226,3 +226,7 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Avoid excessive slab padding by emitting footprint components and falling back from rectangularization when fill is poor.
 - [x] Align roof thickness with slab thickness to avoid ceiling/slab size mismatch.
 - [x] Add regression tests for slab void reduction and roof/slab thickness consistency.
+
+### 7-11 Normalize slab area across storeys
+- [x] Normalize multi-storey slab footprints to a common building footprint so slab areas match per floor.
+- [x] Add regression tests to verify equal slab footprint area across storeys.

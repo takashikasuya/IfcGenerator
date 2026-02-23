@@ -43,24 +43,53 @@ def extract_slabs(
         elev = round(space_elevations.get(sid, elevation), 3)
         grouped.setdefault(elev, []).append(poly)
 
+    def _select_component_polygon(component):
+        slab_poly = component.minimum_rotated_rectangle
+        if not isinstance(slab_poly, Polygon):
+            slab_poly = component.envelope
+        rect_area = float(slab_poly.area)
+        comp_area = float(component.area)
+        fill_ratio = comp_area / rect_area if rect_area > 1e-9 else 1.0
+        if fill_ratio < _MIN_RECT_FILL_RATIO and isinstance(component, Polygon):
+            slab_poly = component
+        return slab_poly
+
     slabs: list[SlabSpec] = []
+    merged_by_elev: dict[float, object] = {}
     for elev, polys in grouped.items():
         merged = unary_union(polys)
         if merged.is_empty:
             continue
+        merged_by_elev[elev] = merged
 
+    # For multi-storey outputs, normalize all floors to a common footprint so
+    # slab areas remain consistent across storeys.
+    if len(merged_by_elev) >= 2:
+        common = unary_union(list(merged_by_elev.values()))
+        common_components = list(getattr(common, "geoms", [common]))
+        normalized_polys = [
+            _select_component_polygon(component)
+            for component in common_components
+            if not component.is_empty
+        ]
+        for elev in sorted(merged_by_elev):
+            for idx, slab_poly in enumerate(normalized_polys):
+                slabs.append(
+                    SlabSpec(
+                        space_id=f"__floor__{elev:.3f}_{idx}",
+                        polygon=slab_poly,
+                        elevation=elev,
+                        thickness=slab_thickness,
+                    )
+                )
+        return slabs
+
+    for elev, merged in merged_by_elev.items():
         components = list(getattr(merged, "geoms", [merged]))
         for idx, component in enumerate(components):
             if component.is_empty:
                 continue
-            slab_poly = component.minimum_rotated_rectangle
-            if not isinstance(slab_poly, Polygon):
-                slab_poly = component.envelope
-            rect_area = float(slab_poly.area)
-            comp_area = float(component.area)
-            fill_ratio = comp_area / rect_area if rect_area > 1e-9 else 1.0
-            if fill_ratio < _MIN_RECT_FILL_RATIO and isinstance(component, Polygon):
-                slab_poly = component
+            slab_poly = _select_component_polygon(component)
             slabs.append(
                 SlabSpec(
                     space_id=f"__floor__{elev:.3f}_{idx}",

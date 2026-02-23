@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 from shapely.ops import unary_union
 
 
@@ -39,18 +39,20 @@ def extract_slabs(
     for elev, polys in grouped.items():
         merged = unary_union(polys)
         if isinstance(merged, Polygon):
-            slab_poly = merged
+            components = [merged]
+        elif isinstance(merged, MultiPolygon):
+            components = list(merged.geoms)
         else:
-            # Keep a single polygon for v0.1 exporter by using envelope.
-            slab_poly = merged.envelope
-        slabs.append(
-            SlabSpec(
-                space_id=f"__floor__{elev:.3f}",
-                polygon=slab_poly,
-                elevation=elev,
-                thickness=slab_thickness,
+            continue
+        for idx, slab_poly in enumerate(components, start=1):
+            slabs.append(
+                SlabSpec(
+                    space_id=f"__floor__{elev:.3f}_{idx}",
+                    polygon=slab_poly,
+                    elevation=elev,
+                    thickness=slab_thickness,
+                )
             )
-        )
     return slabs
 
 

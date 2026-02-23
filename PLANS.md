@@ -196,3 +196,9 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Ensure wall extraction runs per storey elevation so exterior envelopes are formed for each floor.
 - [x] Prevent sparse small-floor compact packing from creating avoidable interior voids.
 - [x] Add regression tests for per-storey wall assignment and sparse three-room shelf layout.
+
+### 7-5 Align slab/roof footprint and eliminate slab area padding
+- [x] Export slab footprints as true polygon profiles (not bounding rectangles).
+- [x] Export roof footprints from the same slab polygons so slab/roof size matches.
+- [x] Remove slab `envelope` fallback and emit per-component slabs for disconnected same-floor footprints.
+- [x] Add regression tests for slab area preservation and roof/slab footprint area consistency.

@@ -200,7 +200,7 @@ class TestEndToEnd:
         assert min(lengths) >= 0.5
 
     def test_ifc_uses_merged_storey_slab(self, tmp_path, minimal_ttl):
-        """Generated IFC should use one merged slab for a single-storey layout."""
+        """Generated IFC slabs should cover the space footprint without padding."""
         import ifcopenshell
 
         from topo2ifc.config import Config
@@ -230,7 +230,29 @@ class TestEndToEnd:
             out,
         )
         ifc2 = ifcopenshell.open(str(out))
-        assert len(ifc2.by_type("IfcSlab")) == 1
+        slabs = ifc2.by_type("IfcSlab")
+        assert len(slabs) >= 1
+
+        def _profile_area(solid) -> float:
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            if swept.is_a("IfcArbitraryClosedProfileDef"):
+                pts = swept.OuterCurve.Points
+                coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+                if coords and coords[0] != coords[-1]:
+                    coords.append(coords[0])
+                area2 = 0.0
+                for i in range(len(coords) - 1):
+                    x1, y1 = coords[i]
+                    x2, y2 = coords[i + 1]
+                    area2 += x1 * y2 - x2 * y1
+                return abs(area2) * 0.5
+            raise AssertionError(f"Unsupported profile type: {swept.is_a()}")
+
+        slab_area_total = sum(_profile_area(s.Representation.Representations[0].Items[0]) for s in slabs)
+        space_area_total = sum(r.area for r in rects)
+        assert slab_area_total == pytest.approx(space_area_total)
 
     def test_ifc_has_roof(self, tmp_path, minimal_ttl):
         """Generated IFC should include a roof on top of the storey."""
@@ -264,6 +286,62 @@ class TestEndToEnd:
         )
         ifc2 = ifcopenshell.open(str(out))
         assert len(ifc2.by_type("IfcRoof")) >= 1
+
+    def test_ifc_roof_and_slab_have_matching_footprint_area(self, tmp_path, minimal_ttl):
+        """Roof footprint should match slab footprint for each generated slab."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        def _profile_area(solid) -> float:
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            if swept.is_a("IfcArbitraryClosedProfileDef"):
+                pts = swept.OuterCurve.Points
+                coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+                if coords and coords[0] != coords[-1]:
+                    coords.append(coords[0])
+                area2 = 0.0
+                for i in range(len(coords) - 1):
+                    x1, y1 = coords[i]
+                    x2, y2 = coords[i + 1]
+                    area2 += x1 * y2 - x2 * y1
+                return abs(area2) * 0.5
+            raise AssertionError(f"Unsupported profile type: {swept.is_a()}")
+
+        loader = RDFLoader(minimal_ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        polygons = to_shapely_polygons(rects)
+
+        out = tmp_path / "roof_slab_area.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons),
+            extract_slabs(polygons),
+            extract_doors(polygons, topo.connected_pairs()),
+            out,
+        )
+        ifc2 = ifcopenshell.open(str(out))
+        slabs = ifc2.by_type("IfcSlab")
+        roofs = ifc2.by_type("IfcRoof")
+        assert len(slabs) == len(roofs)
+
+        slab_areas = sorted(_profile_area(s.Representation.Representations[0].Items[0]) for s in slabs)
+        roof_areas = sorted(_profile_area(r.Representation.Representations[0].Items[0]) for r in roofs)
+        assert slab_areas == pytest.approx(roof_areas)
 
     def test_ifc_space_profile_is_local_coordinates(self, tmp_path, minimal_ttl):
         """IfcSpace profile origin should be local (no double XY translation)."""

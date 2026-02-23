@@ -56,7 +56,16 @@ class HeuristicSolver(LayoutSolverBase):
         y_offset = max((r.height for r in preplaced), default=0.0)
         sparse_topology = not topo.adjacent_pairs() and not topo.connected_pairs()
         if sparse_topology:
-            rects = self._compact_grid_placement(topo, order, y_offset=y_offset)
+            rects = self._compact_grid_placement(topo, order, y_offset=(0.0 if preplaced else y_offset))
+            if preplaced and rects:
+                # Avoid a large empty band below sparse rooms by laying them out
+                # to the right of preplaced cores on the same baseline.
+                core_min_x = min(r.x for r in preplaced)
+                core_max_x = max(r.x2 for r in preplaced)
+                room_min_x = min(r.x for r in rects)
+                shift_x = (core_max_x - core_min_x) - room_min_x
+                for r in rects:
+                    r.x = round(r.x + shift_x, 4)
         else:
             rects = self._initial_placement(topo, order, y_offset=y_offset)
         rects = preplaced + rects

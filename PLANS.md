@@ -207,3 +207,7 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Rectangularize per-storey slab footprints using minimal enclosing rectangles.
 - [x] Keep roof generation strictly tied to the same slab polygons.
 - [x] Update/extend tests to verify rectangular slab behavior and roof/slab footprint consistency.
+
+### 7-7 Reduce sparse-layout voids while preserving roof/slab match
+- [x] Improve sparse layout placement so preplaced cores do not create a large empty bottom band.
+- [x] Add regression tests for sparse core layout fill ratio and roof/slab profile-coordinate matching.

@@ -216,3 +216,8 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Stop exporting stair spaces as `IfcStair`; represent them via `IfcSpace` only.
 - [x] Improve sparse/disconnected layout packing to avoid highly elongated floor plates.
 - [x] Update vertical-circulation and CLI tests for the new stair representation.
+
+### 7-9 Keep stair rooms on slabs and reduce residual sparse voids
+- [x] Restrict slab shaft openings to elevator cores so stair rooms remain on slabs.
+- [x] Rebalance sparse grid candidate scoring to prioritize high fill ratio while capping aspect ratio.
+- [x] Update regression tests for stair-only fixtures and sparse layout fill improvements.

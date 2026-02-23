@@ -1016,7 +1016,7 @@ class TestEquipmentExport:
 
 
 class TestVerticalCirculationExport:
-    def test_exports_stairs_and_openings_for_two_storey_fixture(self, tmp_path):
+    def test_exports_stairs_without_slab_openings_for_two_storey_fixture(self, tmp_path):
         import ifcopenshell
 
         from topo2ifc.config import Config
@@ -1051,7 +1051,7 @@ class TestVerticalCirculationExport:
 
         ifc = ifcopenshell.open(str(out))
         assert len(ifc.by_type("IfcStair")) == 0
-        assert len(ifc.by_type("IfcOpeningElement")) >= 1
+        assert len(ifc.by_type("IfcOpeningElement")) == 0
         stair_spaces = [sp for sp in ifc.by_type("IfcSpace") if "stair" in (sp.Name or "").lower()]
         assert len(stair_spaces) >= 1
 
@@ -1166,6 +1166,7 @@ class TestCliPipeline:
         assert result.exit_code == 0, result.output
         ifc = ifcopenshell.open(str(out))
         assert len(ifc.by_type("IfcStair")) == 0
+        assert len(ifc.by_type("IfcOpeningElement")) == 0
         assert any("stair" in (sp.Name or "").lower() for sp in ifc.by_type("IfcSpace"))
 
     def test_cli_assigns_walls_to_each_storey_when_stacked(self, tmp_path):

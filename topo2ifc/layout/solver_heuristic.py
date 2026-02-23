@@ -349,6 +349,8 @@ class HeuristicSolver(LayoutSolverBase):
 
         best_rows: list[list[str]] = []
         best_score = float("inf")
+        has_core = any(self._is_vertical_core(topo.get_space(sid)) for sid in order)
+        max_aspect = 3.0 if has_core else 2.0
         for n_cols in range(1, len(order) + 1):
             rows = [order[i:i + n_cols] for i in range(0, len(order), n_cols)]
             row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
@@ -358,14 +360,18 @@ class HeuristicSolver(LayoutSolverBase):
             if total_w <= 0.0 or total_h <= 0.0:
                 continue
             aspect = max(total_w, total_h) / min(total_w, total_h)
+            if aspect > max_aspect:
+                continue
             # Prefer near-square footprint, then better fill ratio.
             fill = sum(dims[sid][0] * dims[sid][1] for sid in order) / (total_w * total_h)
-            score = abs(aspect - 1.0) + 0.15 * (1.0 - fill)
+            score = 0.10 * abs(aspect - 1.0) + 1.0 * (1.0 - fill)
             if score < best_score:
                 best_score = score
                 best_rows = rows
 
-        rows = best_rows or [order]
+        if not best_rows:
+            best_rows = [order]
+        rows = best_rows
         row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
         row_heights = [max(dims[sid][1] for sid in row) for row in rows]
 

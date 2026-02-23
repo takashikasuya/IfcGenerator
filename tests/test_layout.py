@@ -161,7 +161,7 @@ class TestHeuristicSolver:
         bbox_area = (max_x - min_x) * (max_y - min_y)
         fill_ratio = total_area / max(1e-9, bbox_area)
 
-        assert fill_ratio >= 0.72
+        assert fill_ratio >= 0.90
 
     def test_preplaces_vertical_cores_before_other_spaces(self):
         topo = TopologyGraph()

@@ -193,7 +193,9 @@ class IfcExporter:
                     relating_structure=_get_storey(spec),
                 )
 
-            opening_map = self._shaft_openings_from_core_rects(core_rects)
+            opening_map = self._shaft_openings_from_core_rects(
+                [item for item in core_rects if item[0] == "elevator"]
+            )
             opening_errors = validate_shaft_openings(opening_map)
             if opening_errors:
                 raise RuntimeError("Invalid shaft openings: " + "; ".join(opening_errors))

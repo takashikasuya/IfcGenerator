@@ -141,6 +141,28 @@ class TestHeuristicSolver:
 
         assert fill_ratio >= 0.85
 
+    def test_sparse_two_rooms_plus_stair_has_reasonable_fill_ratio(self):
+        topo = TopologyGraph.from_parts(
+            spaces=[
+                SpaceSpec("stair_l2", name="Auto Stair L2", category="core", area_target=9.0),
+                SpaceSpec("r201", area_target=20.0),
+                SpaceSpec("r202", area_target=20.0),
+            ],
+            adjacencies=[],
+            connections=[],
+        )
+        rects = HeuristicSolver(SolverConfig(seed=42)).solve(topo)
+
+        total_area = sum(r.area for r in rects)
+        min_x = min(r.x for r in rects)
+        min_y = min(r.y for r in rects)
+        max_x = max(r.x2 for r in rects)
+        max_y = max(r.y2 for r in rects)
+        bbox_area = (max_x - min_x) * (max_y - min_y)
+        fill_ratio = total_area / max(1e-9, bbox_area)
+
+        assert fill_ratio >= 0.72
+
     def test_preplaces_vertical_cores_before_other_spaces(self):
         topo = TopologyGraph()
         topo.add_space(SpaceSpec("stair_f1", name="Main Stair", category="core", area_target=9.0))

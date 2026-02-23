@@ -340,7 +340,9 @@ class HeuristicSolver(LayoutSolverBase):
         dims: dict[str, tuple[float, float]] = {}
         for sid in order:
             area = topo.get_space(sid).effective_area_target
-            w, h = self._initial_dims(area)
+            # Sparse/disconnected layouts pack better with near-square starting
+            # dimensions than with the default elongated ratio.
+            w, h = self._initial_dims(area, aspect_ratio=1.0)
             w = max(grid, round(w / grid) * grid)
             h = max(grid, round(h / grid) * grid)
             dims[sid] = (w, h)

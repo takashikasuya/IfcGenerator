@@ -11,6 +11,8 @@ from typing import Optional
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+_MIN_RECT_FILL_RATIO = 0.9
+
 
 @dataclass
 class SlabSpec:
@@ -28,11 +30,12 @@ def extract_slabs(
     slab_thickness: float = 0.15,
     space_elevations: Optional[dict[str, float]] = None,
 ) -> list[SlabSpec]:
-    """Return one rectangularized slab per elevation group.
+    """Return slab footprints per elevation group.
 
-    The slab footprint is the minimum rotated rectangle that encloses the
-    merged same-storey space polygons, which keeps slab/roof geometry close to
-    a rectangular shape while still covering all spaces.
+    For each connected footprint component, prefer a rectangularized footprint
+    (minimum rotated rectangle) when it has good fill efficiency. If the
+    rectangularization introduces too much void area, keep the original
+    component polygon.
     """
     space_elevations = space_elevations or {}
     grouped: dict[float, list[Polygon]] = {}
@@ -45,17 +48,27 @@ def extract_slabs(
         merged = unary_union(polys)
         if merged.is_empty:
             continue
-        slab_poly = merged.minimum_rotated_rectangle
-        if not isinstance(slab_poly, Polygon):
-            slab_poly = merged.envelope
-        slabs.append(
-            SlabSpec(
-                space_id=f"__floor__{elev:.3f}",
-                polygon=slab_poly,
-                elevation=elev,
-                thickness=slab_thickness,
+
+        components = list(getattr(merged, "geoms", [merged]))
+        for idx, component in enumerate(components):
+            if component.is_empty:
+                continue
+            slab_poly = component.minimum_rotated_rectangle
+            if not isinstance(slab_poly, Polygon):
+                slab_poly = component.envelope
+            rect_area = float(slab_poly.area)
+            comp_area = float(component.area)
+            fill_ratio = comp_area / rect_area if rect_area > 1e-9 else 1.0
+            if fill_ratio < _MIN_RECT_FILL_RATIO and isinstance(component, Polygon):
+                slab_poly = component
+            slabs.append(
+                SlabSpec(
+                    space_id=f"__floor__{elev:.3f}_{idx}",
+                    polygon=slab_poly,
+                    elevation=elev,
+                    thickness=slab_thickness,
+                )
             )
-        )
     return slabs
 
 

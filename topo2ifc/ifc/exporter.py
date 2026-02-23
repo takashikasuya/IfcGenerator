@@ -437,7 +437,7 @@ class IfcExporter:
             ifc_class="IfcRoof",
             name=f"Roof_{slab.space_id}",
         )
-        thickness = max(0.05, slab.thickness)
+        thickness = slab.thickness
         shape, x, y = self._extruded_polygon_shape(slab.polygon, thickness, body_ctx)
         ifcopenshell.api.run(
             "geometry.assign_representation", ifc, product=entity, representation=shape

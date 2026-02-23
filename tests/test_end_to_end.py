@@ -392,6 +392,45 @@ class TestEndToEnd:
         roof_coords = sorted(_profile_coords(r) for r in roofs)
         assert slab_coords == roof_coords
 
+    def test_ifc_roof_and_slab_have_matching_thickness(self, tmp_path, minimal_ttl):
+        """Roof extrusion depth should match slab thickness."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        loader = RDFLoader(minimal_ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        polygons = to_shapely_polygons(rects)
+
+        out = tmp_path / "roof_slab_thickness.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons),
+            extract_slabs(polygons),
+            extract_doors(polygons, topo.connected_pairs()),
+            out,
+        )
+        ifc2 = ifcopenshell.open(str(out))
+        slabs = ifc2.by_type("IfcSlab")
+        roofs = ifc2.by_type("IfcRoof")
+        assert len(slabs) == len(roofs)
+
+        slab_depths = sorted(float(s.Representation.Representations[0].Items[0].Depth) for s in slabs)
+        roof_depths = sorted(float(r.Representation.Representations[0].Items[0].Depth) for r in roofs)
+        assert slab_depths == pytest.approx(roof_depths)
+
     def test_ifc_space_profile_is_local_coordinates(self, tmp_path, minimal_ttl):
         """IfcSpace profile origin should be local (no double XY translation)."""
         import ifcopenshell

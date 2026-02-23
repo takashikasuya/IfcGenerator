@@ -221,3 +221,8 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Restrict slab shaft openings to elevator cores so stair rooms remain on slabs.
 - [x] Rebalance sparse grid candidate scoring to prioritize high fill ratio while capping aspect ratio.
 - [x] Update regression tests for stair-only fixtures and sparse layout fill improvements.
+
+### 7-10 Reduce slab voids and align roof dimensions
+- [x] Avoid excessive slab padding by emitting footprint components and falling back from rectangularization when fill is poor.
+- [x] Align roof thickness with slab thickness to avoid ceiling/slab size mismatch.
+- [x] Add regression tests for slab void reduction and roof/slab thickness consistency.

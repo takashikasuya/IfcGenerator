@@ -20,7 +20,12 @@ from typing import Optional
 from topo2ifc.config import SolverConfig
 from topo2ifc.layout.solver_base import LayoutSolverBase
 from topo2ifc.topology.graph import TopologyGraph
-from topo2ifc.topology.model import LayoutRect, SpaceCategory
+from topo2ifc.topology.model import (
+    AdjacencyEdge,
+    ConnectionEdge,
+    LayoutRect,
+    SpaceCategory,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +41,13 @@ class HeuristicSolver(LayoutSolverBase):
         self._rng = random.Random(self.config.seed)
 
     def solve(self, topo: TopologyGraph) -> list[LayoutRect]:
+        if len(topo) == 0:
+            return []
+        if self.config.multi_storey_mode:
+            return self._solve_multi_storey(topo)
+        return self._solve_single_storey(topo)
+
+    def _solve_single_storey(self, topo: TopologyGraph) -> list[LayoutRect]:
         if len(topo) == 0:
             return []
 
@@ -58,6 +70,47 @@ class HeuristicSolver(LayoutSolverBase):
                 r.y = 0.0
                 r.height = height
         return rects
+
+    def _solve_multi_storey(self, topo: TopologyGraph) -> list[LayoutRect]:
+        """Solve each storey independently, then stack them in shared XY."""
+        groups: dict[tuple[str, float], list[str]] = {}
+        for spec in topo.spaces:
+            elev = spec.storey_elevation if spec.storey_elevation is not None else 0.0
+            sid = spec.storey_id or f"__elev_{elev:.3f}"
+            groups.setdefault((sid, elev), []).append(spec.space_id)
+
+        if len(groups) <= 1:
+            return self._solve_single_storey(topo)
+
+        all_adj = set(topo.adjacent_pairs())
+        all_conn = set(topo.connected_pairs())
+        merged: list[LayoutRect] = []
+
+        for _, space_ids in sorted(groups.items(), key=lambda it: (it[0][1], it[0][0])):
+            sid_set = set(space_ids)
+            storey_spaces = [topo.get_space(sid) for sid in space_ids]
+            storey_adj = [
+                AdjacencyEdge(space_a=a, space_b=b)
+                for a, b in all_adj
+                if a in sid_set and b in sid_set
+            ]
+            storey_conn = [
+                ConnectionEdge(space_a=a, space_b=b)
+                for a, b in all_conn
+                if a in sid_set and b in sid_set
+            ]
+            storey_topo = TopologyGraph.from_parts(storey_spaces, storey_adj, storey_conn)
+            rects = self._solve_single_storey(storey_topo)
+            if not rects:
+                continue
+            min_x = min(r.x for r in rects)
+            min_y = min(r.y for r in rects)
+            for r in rects:
+                r.x = round(r.x - min_x, 4)
+                r.y = round(r.y - min_y, 4)
+            merged.extend(rects)
+
+        return merged
 
     # ------------------------------------------------------------------ #
     # Step 1 – BFS ordering (corridor / entrance nodes first)

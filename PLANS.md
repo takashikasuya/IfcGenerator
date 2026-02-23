@@ -185,3 +185,9 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Fix CLI pipeline so single-storey filtering is applied only when explicitly enabled.
 - [x] Refine stair auto-supplement targets to avoid adding stairs for storeys without extracted spaces.
 - [ ] Fix `sample/sample.ttl` storey/room references so multi-storey sample data is internally consistent.
+
+### 7-3 Multi-storey stacked layout consistency and stair visibility
+- [x] Add regression tests proving multi-storey CLI output includes stair elements for auto-supplemented cores.
+- [x] Enable multi-storey solver/export behavior automatically when effective storey count is 2+.
+- [x] Make heuristic solver solve storeys floor-wise and stack them in shared XY coordinates.
+- [x] Allow layout overlap validation across different storeys while preserving same-storey overlap checks.

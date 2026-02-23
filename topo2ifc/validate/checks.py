@@ -64,8 +64,21 @@ def validate_layout(
 
     spec_by_id = {s.space_id: s for s in specs}
 
-    # Check overlaps
-    errors.extend(check_overlaps(rects, tol=tol))
+    # Check overlaps per storey. Overlap across different storeys is valid in
+    # multi-storey stacking and should not be flagged as an error.
+    def _storey_key(spec: SpaceSpec | None) -> tuple[str, float]:
+        if spec is None:
+            return ("__unknown__", 0.0)
+        sid = spec.storey_id or "__none__"
+        elev = spec.storey_elevation if spec.storey_elevation is not None else 0.0
+        return (sid, round(elev, 3))
+
+    rects_by_storey: dict[tuple[str, float], list[LayoutRect]] = {}
+    for rect in rects:
+        spec = spec_by_id.get(rect.space_id)
+        rects_by_storey.setdefault(_storey_key(spec), []).append(rect)
+    for group_rects in rects_by_storey.values():
+        errors.extend(check_overlaps(group_rects, tol=tol))
 
     # Check all spaces have a rectangle
     rect_ids = {r.space_id for r in rects}

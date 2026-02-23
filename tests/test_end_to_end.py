@@ -1015,3 +1015,25 @@ class TestCliPipeline:
         assert result.exit_code == 0, result.output
         ifc = ifcopenshell.open(str(out))
         assert len(ifc.by_type("IfcBuildingStorey")) == 1
+
+    def test_cli_exports_stairs_when_auto_supplemented(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_auto_stair.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcStair")) >= 1

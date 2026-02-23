@@ -236,6 +236,32 @@ class TestHeuristicSolver:
         flagged_map = {r.space_id: (r.x, r.y, r.width, r.height) for r in flagged}
         assert base_map == flagged_map
 
+    def test_multi_storey_mode_stacks_storeys_in_shared_xy(self):
+        topo = TopologyGraph.from_parts(
+            spaces=[
+                SpaceSpec("room_l1_a", name="Room A", area_target=20.0, storey_id="L1", storey_elevation=0.0),
+                SpaceSpec("room_l1_b", name="Room B", area_target=16.0, storey_id="L1", storey_elevation=0.0),
+                SpaceSpec("stair_l1", name="Auto Stair L1", category="core", area_target=9.0, storey_id="L1", storey_elevation=0.0),
+                SpaceSpec("room_l2_a", name="Room A", area_target=20.0, storey_id="L2", storey_elevation=3.0),
+                SpaceSpec("room_l2_b", name="Room B", area_target=16.0, storey_id="L2", storey_elevation=3.0),
+                SpaceSpec("stair_l2", name="Auto Stair L2", category="core", area_target=9.0, storey_id="L2", storey_elevation=3.0),
+            ],
+            adjacencies=[],
+            connections=[],
+        )
+
+        rects = HeuristicSolver(SolverConfig(seed=42, multi_storey_mode=True)).solve(topo)
+        rect_map = {r.space_id: r for r in rects}
+
+        l1 = [rect_map["room_l1_a"], rect_map["room_l1_b"], rect_map["stair_l1"]]
+        l2 = [rect_map["room_l2_a"], rect_map["room_l2_b"], rect_map["stair_l2"]]
+
+        assert min(r.x for r in l1) == pytest.approx(0.0)
+        assert min(r.y for r in l1) == pytest.approx(0.0)
+        assert min(r.x for r in l2) == pytest.approx(0.0)
+        assert min(r.y for r in l2) == pytest.approx(0.0)
+        assert rect_map["stair_l1"].x == pytest.approx(rect_map["stair_l2"].x)
+
 
 class TestOrtoolsSolver:
     def test_solver_config_exposes_multi_storey_mode_flag(self):

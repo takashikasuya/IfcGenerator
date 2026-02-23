@@ -209,6 +209,14 @@ def main(
         spaces, adjacencies, connections = _apply_single_storey_mode(
             spaces, adjacencies, connections
         )
+    else:
+        effective_storeys = {
+            (sp.storey_id or "__none__", round(sp.storey_elevation or 0.0, 3))
+            for sp in spaces
+            if sp.storey_id is not None or sp.storey_elevation is not None
+        }
+        if len(effective_storeys) >= 2:
+            cfg.solver.multi_storey_mode = True
     logger.info("Loaded %d spaces, %d adjacencies, %d connections, %d equipment, %d points", len(spaces), len(adjacencies), len(connections), len(equipment), len(points))
 
     # ---- Build topology graph ----------------------------------------- #

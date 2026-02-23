@@ -241,6 +241,7 @@ class TestOrtoolsSolver:
     def test_solver_config_exposes_multi_storey_mode_flag(self):
         cfg = SolverConfig()
         assert cfg.multi_storey_mode is False
+        assert cfg.single_storey_mode is False
 
     def test_returns_rects_without_overlap(self):
         pytest.importorskip("ortools")

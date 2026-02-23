@@ -961,3 +961,57 @@ class TestVerticalCirculationExport:
 
         ifc = ifcopenshell.open(str(out))
         assert len(ifc.by_type("IfcTransportElement")) >= 1
+
+
+class TestCliPipeline:
+    def test_cli_keeps_multi_storey_output_by_default(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_multi.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcBuildingStorey")) == 2
+
+    def test_cli_single_storey_mode_can_be_enabled_via_config(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        cfg = tmp_path / "single_storey.yaml"
+        cfg.write_text(
+            "solver:\n"
+            "  single_storey_mode: true\n"
+        )
+
+        out = tmp_path / "cli_single.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+                "--config",
+                str(cfg),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcBuildingStorey")) == 1

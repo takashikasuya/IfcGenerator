@@ -295,6 +295,35 @@ class TestAutoSupplementStairCores:
         assert len(augmented_spaces) == len(spaces)
         assert len(augmented_cores) == len(vertical_cores)
 
+    def test_ignores_storey_without_extracted_spaces(self, tmp_path):
+        ttl_path = tmp_path / "dangling_storey.ttl"
+        ttl_path.write_text(
+            "@prefix sbco: <https://www.sbco.or.jp/ont/> .\n"
+            "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n"
+            "@prefix ex: <urn:test:> .\n"
+            "ex:l1 a sbco:Level ; sbco:elevation \"0.0\"^^xsd:float ; sbco:hasPart ex:r1 .\n"
+            "ex:l2 a sbco:Level ; sbco:elevation \"3.0\"^^xsd:float ; sbco:hasPart ex:r2 .\n"
+            "ex:l3 a sbco:Level ; sbco:elevation \"6.0\"^^xsd:float ; sbco:hasPart ex:missing_room .\n"
+            "ex:r1 a sbco:Room ; sbco:name \"Room 1\" .\n"
+            "ex:r2 a sbco:Room ; sbco:name \"Room 2\" .\n"
+        )
+
+        loader = RDFLoader(ttl_path)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        storeys = loader.extract_storeys(g)
+
+        augmented_spaces, augmented_cores = _auto_supplement_stair_cores(
+            spaces,
+            vertical_cores=[],
+            storeys=storeys,
+        )
+
+        stair_spaces = [s for s in augmented_spaces if "auto stair" in s.name.lower()]
+        assert len(stair_spaces) == 2
+        assert {s.storey_elevation for s in stair_spaces} == {0.0, 3.0}
+        assert len([c for c in augmented_cores if c.core_type == "stair"]) == 2
+
 
 class TestSBCOConstraintWarnings:
     def test_warns_when_sbco_space_name_missing(self):

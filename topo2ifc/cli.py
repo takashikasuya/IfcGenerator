@@ -94,7 +94,12 @@ def _auto_supplement_stair_cores(
     default_area_target: float = 9.0,
 ) -> tuple[list[SpaceSpec], list[VerticalCoreSpec]]:
     """Inject stair-room/core specs when a multi-storey topology has none."""
-    storey_count = max(1, len(storeys))
+    space_storey_targets = {
+        (sp.storey_id, sp.storey_elevation)
+        for sp in spaces
+        if sp.storey_id is not None or sp.storey_elevation is not None
+    }
+    storey_count = max(1, len(space_storey_targets) or len(storeys))
     if storey_count < 2:
         return spaces, vertical_cores
 
@@ -103,26 +108,19 @@ def _auto_supplement_stair_cores(
     if has_stair_core or has_stair_space:
         return spaces, vertical_cores
 
-    storey_targets: list[tuple[str | None, float | None]] = []
-    seen_targets: set[tuple[str, float | None]] = set()
-
-    for st in storeys:
-        key = (st.storey_id, st.elevation)
-        if key in seen_targets:
-            continue
-        seen_targets.add(key)
-        storey_targets.append((st.storey_id, st.elevation))
-
-    if not storey_targets:
-        # Fallback when explicit Storey nodes are missing: synthesize one stair
-        # target per distinct space-level marker.
-        by_storey: dict[str, float | None] = {}
-        for sp in spaces:
-            elev = sp.storey_elevation if sp.storey_elevation is not None else 0.0
-            sid = sp.storey_id or f"__elev_{elev:.3f}"
-            if sid not in by_storey:
-                by_storey[sid] = sp.storey_elevation
-        storey_targets.extend((sid, elev) for sid, elev in by_storey.items())
+    # Prefer storeys that actually own extracted spaces. This avoids injecting
+    # stairs into dangling storey nodes that have no space entities.
+    if space_storey_targets:
+        storey_targets = list(space_storey_targets)
+    else:
+        storey_targets = []
+        seen_targets: set[tuple[str, float | None]] = set()
+        for st in storeys:
+            key = (st.storey_id, st.elevation)
+            if key in seen_targets:
+                continue
+            seen_targets.add(key)
+            storey_targets.append((st.storey_id, st.elevation))
 
     if len(storey_targets) < 2:
         return spaces, vertical_cores
@@ -207,9 +205,10 @@ def main(
     equipment = loader.extract_equipment(g)
     points = loader.extract_points(g)
     spaces, vertical_cores = _auto_supplement_stair_cores(spaces, vertical_cores, storeys)
-    spaces, adjacencies, connections = _apply_single_storey_mode(
-        spaces, adjacencies, connections
-    )
+    if cfg.solver.single_storey_mode:
+        spaces, adjacencies, connections = _apply_single_storey_mode(
+            spaces, adjacencies, connections
+        )
     logger.info("Loaded %d spaces, %d adjacencies, %d connections, %d equipment, %d points", len(spaces), len(adjacencies), len(connections), len(equipment), len(points))
 
     # ---- Build topology graph ----------------------------------------- #

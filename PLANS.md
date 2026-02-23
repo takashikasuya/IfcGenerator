@@ -179,3 +179,9 @@ AI agents must read this file before starting work and mark each task `[x]` when
 ### 7-1 Auto-supplement stair room when missing in multi-storey topology
 - [x] Add a regression test that verifies missing stair room/core in multi-storey input is automatically supplemented.
 - [x] Implement CLI pre-validation supplementation that injects stair-core `SpaceSpec`/`VerticalCoreSpec` entries when none exist.
+
+### 7-2 Fix CLI multi-storey regression and sample consistency
+- [x] Add regression tests for CLI default multi-storey output and optional single-storey mode behavior.
+- [x] Fix CLI pipeline so single-storey filtering is applied only when explicitly enabled.
+- [x] Refine stair auto-supplement targets to avoid adding stairs for storeys without extracted spaces.
+- [ ] Fix `sample/sample.ttl` storey/room references so multi-storey sample data is internally consistent.

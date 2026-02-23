@@ -338,16 +338,19 @@ class HeuristicSolver(LayoutSolverBase):
             h = max(grid, round(h / grid) * grid)
             dims[sid] = (w, h)
 
-        n_cols = max(1, math.ceil(math.sqrt(len(order))))
+        # For small sparse sets, keep one shelf to avoid L-shaped interior voids.
+        if len(order) <= 4:
+            n_cols = len(order)
+        else:
+            n_cols = max(1, math.ceil(math.sqrt(len(order))))
         rows = [order[i:i + n_cols] for i in range(0, len(order), n_cols)]
         row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
         row_heights = [max(dims[sid][1] for sid in row) for row in rows]
-        max_row_w = max(row_widths) if row_widths else 0.0
 
         rects: list[LayoutRect] = []
         y_cursor = y_offset
-        for row, row_w, row_h in zip(rows, row_widths, row_heights):
-            x_cursor = (max_row_w - row_w) / 2.0
+        for row, _, row_h in zip(rows, row_widths, row_heights):
+            x_cursor = 0.0
             for sid in row:
                 w, h = dims[sid]
                 rects.append(

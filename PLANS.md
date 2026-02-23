@@ -191,3 +191,8 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Enable multi-storey solver/export behavior automatically when effective storey count is 2+.
 - [x] Make heuristic solver solve storeys floor-wise and stack them in shared XY coordinates.
 - [x] Allow layout overlap validation across different storeys while preserving same-storey overlap checks.
+
+### 7-4 Resolve interior voids and missing exterior walls in stacked output
+- [x] Ensure wall extraction runs per storey elevation so exterior envelopes are formed for each floor.
+- [x] Prevent sparse small-floor compact packing from creating avoidable interior voids.
+- [x] Add regression tests for per-storey wall assignment and sparse three-room shelf layout.

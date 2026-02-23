@@ -1037,3 +1037,35 @@ class TestCliPipeline:
         assert result.exit_code == 0, result.output
         ifc = ifcopenshell.open(str(out))
         assert len(ifc.by_type("IfcStair")) >= 1
+
+    def test_cli_assigns_walls_to_each_storey_when_stacked(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_storey_walls.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+
+        walls_by_storey: dict[str, int] = {}
+        for rel in ifc.by_type("IfcRelContainedInSpatialStructure"):
+            storey = rel.RelatingStructure
+            if not storey or not storey.is_a("IfcBuildingStorey"):
+                continue
+            count = sum(1 for elem in rel.RelatedElements if elem.is_a("IfcWall"))
+            if count > 0:
+                walls_by_storey[storey.Name or storey.GlobalId] = count
+
+        assert len(walls_by_storey) >= 2

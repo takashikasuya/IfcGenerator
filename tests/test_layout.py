@@ -102,6 +102,16 @@ class TestHeuristicSolver:
         aspect = max(total_w, total_h) / max(1e-9, min(total_w, total_h))
         assert aspect <= 2.2
 
+    def test_sparse_three_rooms_use_single_shelf_without_interior_hole(self):
+        topo = TopologyGraph()
+        topo.add_space(SpaceSpec("r1", area_target=20.0))
+        topo.add_space(SpaceSpec("r2", area_target=20.0))
+        topo.add_space(SpaceSpec("r3", area_target=20.0))
+
+        rects = HeuristicSolver(SolverConfig(seed=7)).solve(topo)
+        ys = {round(r.y, 6) for r in rects}
+        assert len(ys) == 1
+
     def test_preplaces_vertical_cores_before_other_spaces(self):
         topo = TopologyGraph()
         topo.add_space(SpaceSpec("stair_f1", name="Main Stair", category="core", area_target=9.0))

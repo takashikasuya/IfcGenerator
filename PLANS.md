@@ -173,3 +173,9 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Add fixtures for `2-storey-with-stair`, `6-storey-with-elevator`, and `multi-core-highrise` scenarios.
 - [x] Add regression tests proving existing single-storey layouts are unchanged (golden bbox/similarity checks).
 - [x] Add performance benchmarks and acceptance criteria (solve time, overlap violations, circulation coverage) and document rollout gates.
+
+## Phase 7 – Stair core auto-completion
+
+### 7-1 Auto-supplement stair room when missing in multi-storey topology
+- [x] Add a regression test that verifies missing stair room/core in multi-storey input is automatically supplemented.
+- [x] Implement CLI pre-validation supplementation that injects stair-core `SpaceSpec`/`VerticalCoreSpec` entries when none exist.

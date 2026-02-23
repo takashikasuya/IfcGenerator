@@ -30,7 +30,13 @@ from topo2ifc.layout.postprocess import (
 )
 from topo2ifc.rdf.loader import RDFLoader
 from topo2ifc.topology.graph import TopologyGraph
-from topo2ifc.topology.model import AdjacencyEdge, ConnectionEdge, SpaceSpec
+from topo2ifc.topology.model import (
+    AdjacencyEdge,
+    ConnectionEdge,
+    SpaceSpec,
+    StoreySpec,
+    VerticalCoreSpec,
+)
 from topo2ifc.validate.checks import validate_layout, validate_topology
 from topo2ifc.validate.reports import (
     build_constraints_report,
@@ -81,6 +87,82 @@ def _apply_single_storey_mode(
     return kept_spaces, kept_adj, kept_conn
 
 
+def _auto_supplement_stair_cores(
+    spaces: list[SpaceSpec],
+    vertical_cores: list[VerticalCoreSpec],
+    storeys: list[StoreySpec],
+    default_area_target: float = 9.0,
+) -> tuple[list[SpaceSpec], list[VerticalCoreSpec]]:
+    """Inject stair-room/core specs when a multi-storey topology has none."""
+    storey_count = max(1, len(storeys))
+    if storey_count < 2:
+        return spaces, vertical_cores
+
+    has_stair_core = any(c.core_type.lower() == "stair" for c in vertical_cores)
+    has_stair_space = any("stair" in f"{s.space_id} {s.name}".lower() for s in spaces)
+    if has_stair_core or has_stair_space:
+        return spaces, vertical_cores
+
+    storey_targets: list[tuple[str | None, float | None]] = []
+    seen_targets: set[tuple[str, float | None]] = set()
+
+    for st in storeys:
+        key = (st.storey_id, st.elevation)
+        if key in seen_targets:
+            continue
+        seen_targets.add(key)
+        storey_targets.append((st.storey_id, st.elevation))
+
+    if not storey_targets:
+        # Fallback when explicit Storey nodes are missing: synthesize one stair
+        # target per distinct space-level marker.
+        by_storey: dict[str, float | None] = {}
+        for sp in spaces:
+            elev = sp.storey_elevation if sp.storey_elevation is not None else 0.0
+            sid = sp.storey_id or f"__elev_{elev:.3f}"
+            if sid not in by_storey:
+                by_storey[sid] = sp.storey_elevation
+        storey_targets.extend((sid, elev) for sid, elev in by_storey.items())
+
+    if len(storey_targets) < 2:
+        return spaces, vertical_cores
+
+    augmented_spaces = list(spaces)
+    augmented_cores = list(vertical_cores)
+
+    ordered_targets = sorted(
+        storey_targets,
+        key=lambda x: (x[1] if x[1] is not None else 0.0, x[0] or ""),
+    )
+    for idx, (storey_id, elevation) in enumerate(ordered_targets, start=1):
+        stair_space_id = f"urn:topo2ifc:auto:stair_l{idx}"
+        stair_name = f"Auto Stair L{idx}"
+        augmented_spaces.append(
+            SpaceSpec(
+                space_id=stair_space_id,
+                name=stair_name,
+                category="core",
+                area_target=default_area_target,
+                storey_id=storey_id,
+                storey_elevation=elevation,
+            )
+        )
+        augmented_cores.append(
+            VerticalCoreSpec(
+                core_id=f"urn:topo2ifc:auto:stair_core_l{idx}",
+                core_type="stair",
+                name=stair_name,
+                space_id=stair_space_id,
+            )
+        )
+
+    logger.warning(
+        "No stair room/core found for multi-storey topology; auto-supplemented %d stair spaces.",
+        len(storey_targets),
+    )
+    return augmented_spaces, augmented_cores
+
+
 @click.command()
 @click.option("--input", "-i", "input_path", required=True, help="Input RDF topology file (Turtle/JSON-LD)")
 @click.option("--output", "-o", "output_path", default="out.ifc", show_default=True, help="Output IFC file path")
@@ -124,6 +206,7 @@ def main(
     vertical_cores = loader.extract_vertical_cores(g)
     equipment = loader.extract_equipment(g)
     points = loader.extract_points(g)
+    spaces, vertical_cores = _auto_supplement_stair_cores(spaces, vertical_cores, storeys)
     spaces, adjacencies, connections = _apply_single_storey_mode(
         spaces, adjacencies, connections
     )

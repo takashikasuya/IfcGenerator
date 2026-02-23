@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from topo2ifc.cli import _apply_single_storey_mode
+from topo2ifc.cli import _apply_single_storey_mode, _auto_supplement_stair_cores
 from topo2ifc.rdf.loader import RDFLoader
 from topo2ifc.topology.model import SpaceCategory
 
@@ -255,6 +255,45 @@ class TestSingleStoreyMode:
         assert len({s.storey_id for s in kept_spaces if s.storey_id}) == 1
         assert all(e.space_a in {s.space_id for s in kept_spaces} and e.space_b in {s.space_id for s in kept_spaces} for e in kept_adj)
         assert all(e.space_a in {s.space_id for s in kept_spaces} and e.space_b in {s.space_id for s in kept_spaces} for e in kept_conn)
+
+
+class TestAutoSupplementStairCores:
+    def test_adds_stair_spaces_and_cores_for_multi_storey_when_missing(self):
+        loader = RDFLoader(FIXTURES / "two_storey.ttl")
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        storeys = loader.extract_storeys(g)
+
+        augmented_spaces, augmented_cores = _auto_supplement_stair_cores(
+            spaces,
+            vertical_cores=[],
+            storeys=storeys,
+        )
+
+        stair_spaces = [s for s in augmented_spaces if "stair" in f"{s.space_id} {s.name}".lower()]
+        assert len(stair_spaces) == 2
+        assert all(s.category == "core" for s in stair_spaces)
+        assert {s.storey_id for s in stair_spaces} == {storeys[0].storey_id, storeys[1].storey_id}
+
+        stair_cores = [c for c in augmented_cores if c.core_type == "stair"]
+        assert len(stair_cores) == 2
+        assert all(c.space_id for c in stair_cores)
+
+    def test_keeps_existing_stair_cores_unchanged(self):
+        loader = RDFLoader(FIXTURES / "two_storey_with_stair.ttl")
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        storeys = loader.extract_storeys(g)
+        vertical_cores = loader.extract_vertical_cores(g)
+
+        augmented_spaces, augmented_cores = _auto_supplement_stair_cores(
+            spaces,
+            vertical_cores=vertical_cores,
+            storeys=storeys,
+        )
+
+        assert len(augmented_spaces) == len(spaces)
+        assert len(augmented_cores) == len(vertical_cores)
 
 
 class TestSBCOConstraintWarnings:

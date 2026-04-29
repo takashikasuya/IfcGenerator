@@ -2,10 +2,10 @@ import time
 from pathlib import Path
 
 from topo2ifc.config import SolverConfig
-from topo2ifc.layout.postprocess import check_overlaps
 from topo2ifc.layout.solver_heuristic import HeuristicSolver
 from topo2ifc.rdf.loader import RDFLoader
 from topo2ifc.topology.graph import TopologyGraph
+from topo2ifc.validate.checks import validate_layout
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -39,7 +39,7 @@ def test_single_storey_golden_bbox_unchanged():
 def test_multi_core_highrise_overlap_regression_guard():
     topo = _load_topo(FIXTURES / "multi_core_highrise.ttl")
     rects = HeuristicSolver(SolverConfig(seed=42, multi_storey_mode=True)).solve(topo)
-    assert check_overlaps(rects) == []
+    assert validate_layout(rects, topo.spaces) == []
 
 
 def test_multi_storey_heuristic_performance_acceptance():

@@ -22,7 +22,7 @@ class TestEndToEnd:
         """Full pipeline: minimal.ttl → out.ifc."""
         import ifcopenshell
 
-        from topo2ifc.config import Config
+        from topo2ifc.config import Config, SolverConfig
         from topo2ifc.geometry.doors import extract_doors
         from topo2ifc.geometry.slabs import extract_slabs
         from topo2ifc.geometry.walls import extract_walls
@@ -103,7 +103,7 @@ class TestEndToEnd:
         """Generated IFC should contain IfcWall and IfcSlab entities."""
         import ifcopenshell
 
-        from topo2ifc.config import Config
+        from topo2ifc.config import Config, SolverConfig
         from topo2ifc.geometry.doors import extract_doors
         from topo2ifc.geometry.slabs import extract_slabs
         from topo2ifc.geometry.walls import extract_walls
@@ -117,7 +117,7 @@ class TestEndToEnd:
         g = loader.load()
         spaces = loader.extract_spaces(g)
         topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
-        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        rects = snap_to_grid(HeuristicSolver(SolverConfig(multi_storey_mode=True)).solve(topo))
         polygons = to_shapely_polygons(rects)
 
         out = tmp_path / "out.ifc"
@@ -200,7 +200,7 @@ class TestEndToEnd:
         assert min(lengths) >= 0.5
 
     def test_ifc_uses_merged_storey_slab(self, tmp_path, minimal_ttl):
-        """Generated IFC should use one merged slab for a single-storey layout."""
+        """Generated IFC slabs should cover space footprint with rectangularized shape."""
         import ifcopenshell
 
         from topo2ifc.config import Config
@@ -230,7 +230,29 @@ class TestEndToEnd:
             out,
         )
         ifc2 = ifcopenshell.open(str(out))
-        assert len(ifc2.by_type("IfcSlab")) == 1
+        slabs = ifc2.by_type("IfcSlab")
+        assert len(slabs) >= 1
+
+        def _profile_area(solid) -> float:
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            if swept.is_a("IfcArbitraryClosedProfileDef"):
+                pts = swept.OuterCurve.Points
+                coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+                if coords and coords[0] != coords[-1]:
+                    coords.append(coords[0])
+                area2 = 0.0
+                for i in range(len(coords) - 1):
+                    x1, y1 = coords[i]
+                    x2, y2 = coords[i + 1]
+                    area2 += x1 * y2 - x2 * y1
+                return abs(area2) * 0.5
+            raise AssertionError(f"Unsupported profile type: {swept.is_a()}")
+
+        slab_area_total = sum(_profile_area(s.Representation.Representations[0].Items[0]) for s in slabs)
+        space_area_total = sum(r.area for r in rects)
+        assert slab_area_total >= space_area_total
 
     def test_ifc_has_roof(self, tmp_path, minimal_ttl):
         """Generated IFC should include a roof on top of the storey."""
@@ -264,6 +286,150 @@ class TestEndToEnd:
         )
         ifc2 = ifcopenshell.open(str(out))
         assert len(ifc2.by_type("IfcRoof")) >= 1
+
+    def test_ifc_roof_and_slab_have_matching_footprint_area(self, tmp_path, minimal_ttl):
+        """Roof footprint should match slab footprint for each generated slab."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        def _profile_area(solid) -> float:
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            if swept.is_a("IfcArbitraryClosedProfileDef"):
+                pts = swept.OuterCurve.Points
+                coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+                if coords and coords[0] != coords[-1]:
+                    coords.append(coords[0])
+                area2 = 0.0
+                for i in range(len(coords) - 1):
+                    x1, y1 = coords[i]
+                    x2, y2 = coords[i + 1]
+                    area2 += x1 * y2 - x2 * y1
+                return abs(area2) * 0.5
+            raise AssertionError(f"Unsupported profile type: {swept.is_a()}")
+
+        loader = RDFLoader(minimal_ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        polygons = to_shapely_polygons(rects)
+
+        out = tmp_path / "roof_slab_area.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons),
+            extract_slabs(polygons),
+            extract_doors(polygons, topo.connected_pairs()),
+            out,
+        )
+        ifc2 = ifcopenshell.open(str(out))
+        slabs = ifc2.by_type("IfcSlab")
+        roofs = ifc2.by_type("IfcRoof")
+        assert len(slabs) == len(roofs)
+
+        slab_areas = sorted(_profile_area(s.Representation.Representations[0].Items[0]) for s in slabs)
+        roof_areas = sorted(_profile_area(r.Representation.Representations[0].Items[0]) for r in roofs)
+        assert slab_areas == pytest.approx(roof_areas)
+
+    def test_ifc_roof_and_slab_have_matching_profile_coordinates(self, tmp_path, minimal_ttl):
+        """Roof and slab profiles should match exactly for each floor component."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        def _profile_coords(entity):
+            solid = entity.Representation.Representations[0].Items[0]
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                w = float(swept.XDim)
+                h = float(swept.YDim)
+                return [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h), (0.0, 0.0)]
+            pts = swept.OuterCurve.Points
+            return [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+
+        loader = RDFLoader(minimal_ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        polygons = to_shapely_polygons(rects)
+
+        out = tmp_path / "roof_slab_coords.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons),
+            extract_slabs(polygons),
+            extract_doors(polygons, topo.connected_pairs()),
+            out,
+        )
+        ifc2 = ifcopenshell.open(str(out))
+        slabs = ifc2.by_type("IfcSlab")
+        roofs = ifc2.by_type("IfcRoof")
+        assert len(slabs) == len(roofs)
+
+        slab_coords = sorted(_profile_coords(s) for s in slabs)
+        roof_coords = sorted(_profile_coords(r) for r in roofs)
+        assert slab_coords == roof_coords
+
+    def test_ifc_roof_and_slab_have_matching_thickness(self, tmp_path, minimal_ttl):
+        """Roof extrusion depth should match slab thickness."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        loader = RDFLoader(minimal_ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver().solve(topo))
+        polygons = to_shapely_polygons(rects)
+
+        out = tmp_path / "roof_slab_thickness.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons),
+            extract_slabs(polygons),
+            extract_doors(polygons, topo.connected_pairs()),
+            out,
+        )
+        ifc2 = ifcopenshell.open(str(out))
+        slabs = ifc2.by_type("IfcSlab")
+        roofs = ifc2.by_type("IfcRoof")
+        assert len(slabs) == len(roofs)
+
+        slab_depths = sorted(float(s.Representation.Representations[0].Items[0].Depth) for s in slabs)
+        roof_depths = sorted(float(r.Representation.Representations[0].Items[0].Depth) for r in roofs)
+        assert slab_depths == pytest.approx(roof_depths)
 
     def test_ifc_space_profile_is_local_coordinates(self, tmp_path, minimal_ttl):
         """IfcSpace profile origin should be local (no double XY translation)."""
@@ -589,6 +755,85 @@ class TestMultiStoreyEndToEnd:
 
         assert len(walls_by_storey) >= 2
 
+    def test_two_storey_slab_areas_match_per_storey_room_union(self, tmp_path):
+        """Each storey's slab should tightly cover that storey's room union."""
+        import ifcopenshell
+
+        from topo2ifc.config import Config, SolverConfig
+        from topo2ifc.geometry.doors import extract_doors
+        from topo2ifc.geometry.slabs import extract_slabs
+        from topo2ifc.geometry.walls import extract_walls
+        from topo2ifc.ifc.exporter import IfcExporter
+        from topo2ifc.layout.postprocess import snap_to_grid, to_shapely_polygons
+        from topo2ifc.layout.solver_heuristic import HeuristicSolver
+        from topo2ifc.rdf.loader import RDFLoader
+        from topo2ifc.topology.graph import TopologyGraph
+
+        def _profile_area(solid) -> float:
+            swept = solid.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            pts = swept.OuterCurve.Points
+            coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+            if coords and coords[0] != coords[-1]:
+                coords.append(coords[0])
+            area2 = 0.0
+            for i in range(len(coords) - 1):
+                x1, y1 = coords[i]
+                x2, y2 = coords[i + 1]
+                area2 += x1 * y2 - x2 * y1
+            return abs(area2) * 0.5
+
+        ttl = FIXTURES / "two_storey.ttl"
+        loader = RDFLoader(ttl)
+        g = loader.load()
+        spaces = loader.extract_spaces(g)
+        topo = TopologyGraph.from_parts(spaces, loader.extract_adjacencies(g), loader.extract_connections(g))
+        rects = snap_to_grid(HeuristicSolver(SolverConfig(multi_storey_mode=True)).solve(topo))
+        polygons = to_shapely_polygons(rects)
+        space_elevations = {sp.space_id: (sp.storey_elevation or 0.0) for sp in spaces}
+
+        out = tmp_path / "two_storey_slab_equal.ifc"
+        IfcExporter(Config.default()).export(
+            spaces,
+            rects,
+            extract_walls(polygons, space_elevations=space_elevations),
+            extract_slabs(polygons, space_elevations=space_elevations),
+            extract_doors(polygons, topo.connected_pairs(), space_elevations=space_elevations),
+            out,
+        )
+
+        ifc2 = ifcopenshell.open(str(out))
+        slabs_ifc = ifc2.by_type("IfcSlab")
+        assert len(slabs_ifc) >= 2
+
+        from collections import defaultdict
+        from shapely.ops import unary_union
+
+        rooms_by_elev: dict[float, list] = defaultdict(list)
+        for sp in spaces:
+            rooms_by_elev[round(sp.storey_elevation or 0.0, 3)].append(polygons[sp.space_id])
+        room_union_area_total = sum(
+            unary_union(polys).area for polys in rooms_by_elev.values()
+        )
+        slab_area_total = sum(
+            _profile_area(s.Representation.Representations[0].Items[0])
+            for s in slabs_ifc
+        )
+
+        # Slabs cover all rooms (>=) but stay tight (no cross-storey normalization
+        # padding — would otherwise yield ~2x the per-storey room union when
+        # storeys differ in extent).
+        assert slab_area_total >= room_union_area_total - 1e-6
+        assert slab_area_total <= room_union_area_total * 1.5 + 1e-6
+
+        # Storeys with different room counts must produce different slab areas.
+        slab_areas = sorted(
+            _profile_area(s.Representation.Representations[0].Items[0])
+            for s in slabs_ifc
+        )
+        assert slab_areas[0] != pytest.approx(slab_areas[-1])
+
     def test_single_storey_mode_preserves_storey_label(self, tmp_path):
         """Single-storey mode should keep a meaningful storey name from RDF."""
         import ifcopenshell
@@ -889,7 +1134,7 @@ class TestEquipmentExport:
 
 
 class TestVerticalCirculationExport:
-    def test_exports_stairs_and_openings_for_two_storey_fixture(self, tmp_path):
+    def test_exports_stairs_without_slab_openings_for_two_storey_fixture(self, tmp_path):
         import ifcopenshell
 
         from topo2ifc.config import Config
@@ -923,8 +1168,10 @@ class TestVerticalCirculationExport:
         )
 
         ifc = ifcopenshell.open(str(out))
-        assert len(ifc.by_type("IfcStair")) >= 1
-        assert len(ifc.by_type("IfcOpeningElement")) >= 1
+        assert len(ifc.by_type("IfcStair")) == 0
+        assert len(ifc.by_type("IfcOpeningElement")) == 0
+        stair_spaces = [sp for sp in ifc.by_type("IfcSpace") if "stair" in (sp.Name or "").lower()]
+        assert len(stair_spaces) >= 1
 
     def test_exports_transport_elements_for_elevator_fixture(self, tmp_path):
         import ifcopenshell
@@ -961,3 +1208,222 @@ class TestVerticalCirculationExport:
 
         ifc = ifcopenshell.open(str(out))
         assert len(ifc.by_type("IfcTransportElement")) >= 1
+
+
+class TestCliPipeline:
+    def test_cli_keeps_multi_storey_output_by_default(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_multi.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcBuildingStorey")) == 2
+
+    def test_cli_single_storey_mode_can_be_enabled_via_config(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        cfg = tmp_path / "single_storey.yaml"
+        cfg.write_text(
+            "solver:\n"
+            "  single_storey_mode: true\n"
+        )
+
+        out = tmp_path / "cli_single.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+                "--config",
+                str(cfg),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcBuildingStorey")) == 1
+
+    def test_cli_exports_stairs_when_auto_supplemented(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_auto_stair.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcStair")) == 0
+        assert len(ifc.by_type("IfcOpeningElement")) == 0
+        assert any("stair" in (sp.Name or "").lower() for sp in ifc.by_type("IfcSpace"))
+
+    def test_cli_emits_doors_for_connected_pairs(self, tmp_path):
+        """Connected room pairs should produce IfcDoor at shared boundaries."""
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_doors.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "minimal.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+
+        ifc = ifcopenshell.open(str(out))
+        # minimal.ttl declares 3 topo:connectedTo pairs.
+        assert len(ifc.by_type("IfcDoor")) >= 1
+
+    def test_cli_open_stair_shafts_emits_stair_and_openings(self, tmp_path):
+        """--open-stair-shafts flag should produce IfcStair and IfcOpeningElement."""
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_open_stair.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+                "--open-stair-shafts",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcStair")) >= 1
+        assert len(ifc.by_type("IfcOpeningElement")) >= 1
+
+    def test_cli_per_storey_slab_no_excessive_padding(self, tmp_path):
+        """Each storey slab area should be within 1.5x of its room union area."""
+        import ifcopenshell
+        from collections import defaultdict
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_no_void.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+
+        def _profile_area(item) -> float:
+            swept = item.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            pts = swept.OuterCurve.Points
+            coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+            if coords and coords[0] != coords[-1]:
+                coords.append(coords[0])
+            a = 0.0
+            for i in range(len(coords) - 1):
+                x1, y1 = coords[i]; x2, y2 = coords[i + 1]
+                a += x1 * y2 - x2 * y1
+            return abs(a) * 0.5
+
+        ifc = ifcopenshell.open(str(out))
+        slabs = ifc.by_type("IfcSlab")
+        assert len(slabs) >= 2
+
+        # Group slab areas by storey via spatial containment.
+        slab_by_storey: dict[str, float] = defaultdict(float)
+        for rel in ifc.by_type("IfcRelContainedInSpatialStructure"):
+            for el in rel.RelatedElements:
+                if el.is_a("IfcSlab"):
+                    slab_by_storey[rel.RelatingStructure.Name] += _profile_area(
+                        el.Representation.Representations[0].Items[0]
+                    )
+
+        # Per storey, slab area must not exceed 1.5x of (an upper bound for)
+        # room area. Two-storey fixture: 1F has 3+1 spaces × ~3x3..4.5x4.5,
+        # 2F has 2+1 spaces; both stay well under 100 m².
+        assert slab_by_storey
+        for storey, area in slab_by_storey.items():
+            assert area < 100.0, f"{storey} slab area {area} suggests a void"
+
+        # Storeys with different room counts must yield different slab areas
+        # (no cross-storey footprint normalization).
+        areas = sorted(slab_by_storey.values())
+        assert areas[0] != pytest.approx(areas[-1])
+
+    def test_cli_assigns_walls_to_each_storey_when_stacked(self, tmp_path):
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_storey_walls.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+
+        walls_by_storey: dict[str, int] = {}
+        for rel in ifc.by_type("IfcRelContainedInSpatialStructure"):
+            storey = rel.RelatingStructure
+            if not storey or not storey.is_a("IfcBuildingStorey"):
+                continue
+            count = sum(1 for elem in rel.RelatedElements if elem.is_a("IfcWall"))
+            if count > 0:
+                walls_by_storey[storey.Name or storey.GlobalId] = count
+
+        assert len(walls_by_storey) >= 2

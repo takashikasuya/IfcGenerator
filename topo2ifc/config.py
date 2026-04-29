@@ -32,6 +32,8 @@ class SolverConfig:
     max_iter: int = 5000  # SA / hill-climbing iterations
     highrise_elevator_threshold: int = 6
     multi_storey_mode: bool = False
+    single_storey_mode: bool = False
+    open_stair_shafts: bool = False
 
 
 @dataclass

@@ -25,6 +25,7 @@ import ifcopenshell.api
 import ifcopenshell.api.geometry
 import ifcopenshell.api.spatial
 import ifcopenshell.guid
+from shapely.geometry import Polygon
 
 from topo2ifc.config import Config, GeometryConfig
 from topo2ifc.geometry.doors import DoorSpec
@@ -180,8 +181,12 @@ class IfcExporter:
 
         # ---- Vertical circulation openings/elements ------------------ #
         if self.cfg.solver.multi_storey_mode:
+            open_stair = bool(getattr(self.cfg.solver, "open_stair_shafts", False))
             core_rects = self._collect_vertical_core_rects(spaces, rect_by_id)
+            shaft_types = {"elevator"} | ({"stair"} if open_stair else set())
             for core_type, _, rect, spec in core_rects:
+                if core_type not in shaft_types:
+                    continue
                 ifc_elem = self._create_vertical_circulation_element(core_type, spec, rect, body_ctx)
                 ifcopenshell.api.run(
                     "spatial.assign_container",
@@ -190,7 +195,9 @@ class IfcExporter:
                     relating_structure=_get_storey(spec),
                 )
 
-            opening_map = self._shaft_openings_from_core_rects(core_rects)
+            opening_map = self._shaft_openings_from_core_rects(
+                [item for item in core_rects if item[0] in shaft_types]
+            )
             opening_errors = validate_shaft_openings(opening_map)
             if opening_errors:
                 raise RuntimeError("Invalid shaft openings: " + "; ".join(opening_errors))
@@ -365,10 +372,7 @@ class IfcExporter:
             ifc_class="IfcSlab",
             name=f"Slab_{slab.space_id}",
         )
-        bounds = slab.polygon.bounds  # (minx, miny, maxx, maxy)
-        x, y = bounds[0], bounds[1]
-        w, h = bounds[2] - bounds[0], bounds[3] - bounds[1]
-        shape = self._extruded_rect_shape(0.0, 0.0, w, h, slab.thickness, body_ctx)
+        shape, x, y = self._extruded_polygon_shape(slab.polygon, slab.thickness, body_ctx)
         ifcopenshell.api.run(
             "geometry.assign_representation", ifc, product=entity, representation=shape
         )
@@ -435,11 +439,8 @@ class IfcExporter:
             ifc_class="IfcRoof",
             name=f"Roof_{slab.space_id}",
         )
-        bounds = slab.polygon.bounds
-        x, y = bounds[0], bounds[1]
-        w, h = bounds[2] - bounds[0], bounds[3] - bounds[1]
-        thickness = max(0.05, slab.thickness)
-        shape = self._extruded_rect_shape(0.0, 0.0, w, h, thickness, body_ctx)
+        thickness = slab.thickness
+        shape, x, y = self._extruded_polygon_shape(slab.polygon, thickness, body_ctx)
         ifcopenshell.api.run(
             "geometry.assign_representation", ifc, product=entity, representation=shape
         )
@@ -663,6 +664,45 @@ class IfcExporter:
             [solid],
         )
         return shape_rep
+
+    def _extruded_polygon_shape(
+        self,
+        polygon: Polygon,
+        height: float,
+        context,
+    ) -> tuple[object, float, float]:
+        """Return shape representation + local XY origin from a polygon."""
+        ifc = self.ifc
+        if polygon.is_empty:
+            return self._extruded_rect_shape(0.0, 0.0, 0.1, 0.1, height, context), 0.0, 0.0
+
+        min_x, min_y, max_x, max_y = polygon.bounds
+        ext_coords = [(x - min_x, y - min_y) for x, y in polygon.exterior.coords]
+        if len(ext_coords) < 4:
+            w = max(0.1, max_x - min_x)
+            h = max(0.1, max_y - min_y)
+            return self._extruded_rect_shape(0.0, 0.0, w, h, height, context), min_x, min_y
+
+        if ext_coords[0] != ext_coords[-1]:
+            ext_coords.append(ext_coords[0])
+
+        points = [ifc.createIfcCartesianPoint((x, y)) for x, y in ext_coords]
+        outer_curve = ifc.createIfcPolyline(points)
+        profile = ifc.createIfcArbitraryClosedProfileDef("AREA", None, outer_curve)
+        extrusion_dir = ifc.createIfcDirection((0.0, 0.0, 1.0))
+        position = ifc.createIfcAxis2Placement3D(
+            ifc.createIfcCartesianPoint((0.0, 0.0, 0.0)),
+            ifc.createIfcDirection((0.0, 0.0, 1.0)),
+            ifc.createIfcDirection((1.0, 0.0, 0.0)),
+        )
+        solid = ifc.createIfcExtrudedAreaSolid(profile, position, extrusion_dir, height)
+        shape_rep = ifc.createIfcShapeRepresentation(
+            context,
+            "Body",
+            "SweptSolid",
+            [solid],
+        )
+        return shape_rep, min_x, min_y
 
     def _local_placement(self, x: float, y: float, z: float):
         ifc = self.ifc

@@ -1,6 +1,6 @@
 from topo2ifc.topology.graph import TopologyGraph
 from topo2ifc.topology.model import LayoutRect, SpaceSpec, VerticalCoreSpec
-from topo2ifc.validate.checks import validate_shaft_openings, validate_topology
+from topo2ifc.validate.checks import validate_layout, validate_shaft_openings, validate_topology
 
 
 def _topo_with_storey_spaces() -> TopologyGraph:
@@ -76,4 +76,18 @@ def test_validate_shaft_openings_accepts_valid_sizes():
             3.0: LayoutRect("open_l2", x=0.0, y=0.0, width=1.0, height=1.0),
         }
     )
+    assert errors == []
+
+
+def test_validate_layout_allows_cross_storey_xy_overlap():
+    specs = [
+        SpaceSpec("s_l1", name="S1", storey_id="L1", storey_elevation=0.0),
+        SpaceSpec("s_l2", name="S2", storey_id="L2", storey_elevation=3.0),
+    ]
+    rects = [
+        LayoutRect("s_l1", x=0.0, y=0.0, width=3.0, height=3.0),
+        LayoutRect("s_l2", x=0.0, y=0.0, width=3.0, height=3.0),
+    ]
+
+    errors = validate_layout(rects, specs)
     assert errors == []

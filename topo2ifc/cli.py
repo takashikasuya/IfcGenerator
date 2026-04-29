@@ -30,7 +30,13 @@ from topo2ifc.layout.postprocess import (
 )
 from topo2ifc.rdf.loader import RDFLoader
 from topo2ifc.topology.graph import TopologyGraph
-from topo2ifc.topology.model import AdjacencyEdge, ConnectionEdge, SpaceSpec
+from topo2ifc.topology.model import (
+    AdjacencyEdge,
+    ConnectionEdge,
+    SpaceSpec,
+    StoreySpec,
+    VerticalCoreSpec,
+)
 from topo2ifc.validate.checks import validate_layout, validate_topology
 from topo2ifc.validate.reports import (
     build_constraints_report,
@@ -81,6 +87,80 @@ def _apply_single_storey_mode(
     return kept_spaces, kept_adj, kept_conn
 
 
+def _auto_supplement_stair_cores(
+    spaces: list[SpaceSpec],
+    vertical_cores: list[VerticalCoreSpec],
+    storeys: list[StoreySpec],
+    default_area_target: float = 9.0,
+) -> tuple[list[SpaceSpec], list[VerticalCoreSpec]]:
+    """Inject stair-room/core specs when a multi-storey topology has none."""
+    space_storey_targets = {
+        (sp.storey_id, sp.storey_elevation)
+        for sp in spaces
+        if sp.storey_id is not None or sp.storey_elevation is not None
+    }
+    storey_count = max(1, len(space_storey_targets) or len(storeys))
+    if storey_count < 2:
+        return spaces, vertical_cores
+
+    has_stair_core = any(c.core_type.lower() == "stair" for c in vertical_cores)
+    has_stair_space = any("stair" in f"{s.space_id} {s.name}".lower() for s in spaces)
+    if has_stair_core or has_stair_space:
+        return spaces, vertical_cores
+
+    # Prefer storeys that actually own extracted spaces. This avoids injecting
+    # stairs into dangling storey nodes that have no space entities.
+    if space_storey_targets:
+        storey_targets = list(space_storey_targets)
+    else:
+        storey_targets = []
+        seen_targets: set[tuple[str, float | None]] = set()
+        for st in storeys:
+            key = (st.storey_id, st.elevation)
+            if key in seen_targets:
+                continue
+            seen_targets.add(key)
+            storey_targets.append((st.storey_id, st.elevation))
+
+    if len(storey_targets) < 2:
+        return spaces, vertical_cores
+
+    augmented_spaces = list(spaces)
+    augmented_cores = list(vertical_cores)
+
+    ordered_targets = sorted(
+        storey_targets,
+        key=lambda x: (x[1] if x[1] is not None else 0.0, x[0] or ""),
+    )
+    for idx, (storey_id, elevation) in enumerate(ordered_targets, start=1):
+        stair_space_id = f"urn:topo2ifc:auto:stair_l{idx}"
+        stair_name = f"Auto Stair L{idx}"
+        augmented_spaces.append(
+            SpaceSpec(
+                space_id=stair_space_id,
+                name=stair_name,
+                category="core",
+                area_target=default_area_target,
+                storey_id=storey_id,
+                storey_elevation=elevation,
+            )
+        )
+        augmented_cores.append(
+            VerticalCoreSpec(
+                core_id=f"urn:topo2ifc:auto:stair_core_l{idx}",
+                core_type="stair",
+                name=stair_name,
+                space_id=stair_space_id,
+            )
+        )
+
+    logger.warning(
+        "No stair room/core found for multi-storey topology; auto-supplemented %d stair spaces.",
+        len(storey_targets),
+    )
+    return augmented_spaces, augmented_cores
+
+
 @click.command()
 @click.option("--input", "-i", "input_path", required=True, help="Input RDF topology file (Turtle/JSON-LD)")
 @click.option("--output", "-o", "output_path", default="out.ifc", show_default=True, help="Output IFC file path")
@@ -89,6 +169,7 @@ def _apply_single_storey_mode(
 @click.option("--seed", default=42, show_default=True, help="Random seed for reproducibility")
 @click.option("--debug", "debug_dir", default=None, help="Directory for debug outputs (layout.json, .geojson, report)")
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
+@click.option("--open-stair-shafts", is_flag=True, help="Cut vertical shaft openings through slabs at stair cores (in addition to elevator cores) and export IfcStair elements")
 def main(
     input_path: str,
     output_path: str,
@@ -97,6 +178,7 @@ def main(
     seed: int,
     debug_dir: Optional[str],
     verbose: bool,
+    open_stair_shafts: bool,
 ) -> None:
     """Generate an IFC4 model from an RDF topology description."""
     if verbose:
@@ -109,6 +191,8 @@ def main(
         cfg = Config.default()
     cfg.solver.solver = solver
     cfg.solver.seed = seed
+    if open_stair_shafts:
+        cfg.solver.open_stair_shafts = True
     if debug_dir:
         cfg.debug_output_dir = Path(debug_dir)
         cfg.debug_output_dir.mkdir(parents=True, exist_ok=True)
@@ -124,9 +208,19 @@ def main(
     vertical_cores = loader.extract_vertical_cores(g)
     equipment = loader.extract_equipment(g)
     points = loader.extract_points(g)
-    spaces, adjacencies, connections = _apply_single_storey_mode(
-        spaces, adjacencies, connections
-    )
+    spaces, vertical_cores = _auto_supplement_stair_cores(spaces, vertical_cores, storeys)
+    if cfg.solver.single_storey_mode:
+        spaces, adjacencies, connections = _apply_single_storey_mode(
+            spaces, adjacencies, connections
+        )
+    else:
+        effective_storeys = {
+            (sp.storey_id or "__none__", round(sp.storey_elevation or 0.0, 3))
+            for sp in spaces
+            if sp.storey_id is not None or sp.storey_elevation is not None
+        }
+        if len(effective_storeys) >= 2:
+            cfg.solver.multi_storey_mode = True
     logger.info("Loaded %d spaces, %d adjacencies, %d connections, %d equipment, %d points", len(spaces), len(adjacencies), len(connections), len(equipment), len(points))
 
     # ---- Build topology graph ----------------------------------------- #

@@ -102,6 +102,67 @@ class TestHeuristicSolver:
         aspect = max(total_w, total_h) / max(1e-9, min(total_w, total_h))
         assert aspect <= 2.2
 
+    def test_sparse_three_rooms_are_not_extremely_elongated(self):
+        topo = TopologyGraph()
+        topo.add_space(SpaceSpec("r1", area_target=20.0))
+        topo.add_space(SpaceSpec("r2", area_target=20.0))
+        topo.add_space(SpaceSpec("r3", area_target=20.0))
+
+        rects = HeuristicSolver(SolverConfig(seed=7)).solve(topo)
+        min_x = min(r.x for r in rects)
+        min_y = min(r.y for r in rects)
+        max_x = max(r.x2 for r in rects)
+        max_y = max(r.y2 for r in rects)
+        w = max_x - min_x
+        h = max_y - min_y
+        aspect = max(w, h) / max(1e-9, min(w, h))
+        assert aspect <= 2.0
+
+    def test_sparse_core_layout_avoids_large_empty_bottom_band(self):
+        topo = TopologyGraph.from_parts(
+            spaces=[
+                SpaceSpec("stair_l1", name="Auto Stair L1", category="core", area_target=9.0),
+                SpaceSpec("r1", area_target=20.0),
+                SpaceSpec("r2", area_target=20.0),
+                SpaceSpec("r3", area_target=20.0),
+            ],
+            adjacencies=[],
+            connections=[],
+        )
+        rects = HeuristicSolver(SolverConfig(seed=42)).solve(topo)
+
+        total_area = sum(r.area for r in rects)
+        min_x = min(r.x for r in rects)
+        min_y = min(r.y for r in rects)
+        max_x = max(r.x2 for r in rects)
+        max_y = max(r.y2 for r in rects)
+        bbox_area = (max_x - min_x) * (max_y - min_y)
+        fill_ratio = total_area / max(1e-9, bbox_area)
+
+        assert fill_ratio >= 0.85
+
+    def test_sparse_two_rooms_plus_stair_has_reasonable_fill_ratio(self):
+        topo = TopologyGraph.from_parts(
+            spaces=[
+                SpaceSpec("stair_l2", name="Auto Stair L2", category="core", area_target=9.0),
+                SpaceSpec("r201", area_target=20.0),
+                SpaceSpec("r202", area_target=20.0),
+            ],
+            adjacencies=[],
+            connections=[],
+        )
+        rects = HeuristicSolver(SolverConfig(seed=42)).solve(topo)
+
+        total_area = sum(r.area for r in rects)
+        min_x = min(r.x for r in rects)
+        min_y = min(r.y for r in rects)
+        max_x = max(r.x2 for r in rects)
+        max_y = max(r.y2 for r in rects)
+        bbox_area = (max_x - min_x) * (max_y - min_y)
+        fill_ratio = total_area / max(1e-9, bbox_area)
+
+        assert fill_ratio >= 0.90
+
     def test_preplaces_vertical_cores_before_other_spaces(self):
         topo = TopologyGraph()
         topo.add_space(SpaceSpec("stair_f1", name="Main Stair", category="core", area_target=9.0))
@@ -116,8 +177,9 @@ class TestHeuristicSolver:
         core_band_height = max(rect_map["stair_f1"].height, rect_map["elevator_f1"].height)
         assert rect_map["stair_f1"].y == pytest.approx(0.0)
         assert rect_map["elevator_f1"].y == pytest.approx(0.0)
-        assert rect_map["room_a"].y >= core_band_height - 1e-9
-        assert rect_map["room_b"].y >= core_band_height - 1e-9
+        assert rect_map["room_a"].y >= 0.0
+        assert rect_map["room_b"].y >= 0.0
+        assert check_overlaps(rects) == []
 
     def test_vertical_cores_remain_at_y_zero_with_adjacencies(self):
         # Create a topology where cores have adjacency/connection edges to other spaces,
@@ -236,11 +298,38 @@ class TestHeuristicSolver:
         flagged_map = {r.space_id: (r.x, r.y, r.width, r.height) for r in flagged}
         assert base_map == flagged_map
 
+    def test_multi_storey_mode_stacks_storeys_in_shared_xy(self):
+        topo = TopologyGraph.from_parts(
+            spaces=[
+                SpaceSpec("room_l1_a", name="Room A", area_target=20.0, storey_id="L1", storey_elevation=0.0),
+                SpaceSpec("room_l1_b", name="Room B", area_target=16.0, storey_id="L1", storey_elevation=0.0),
+                SpaceSpec("stair_l1", name="Auto Stair L1", category="core", area_target=9.0, storey_id="L1", storey_elevation=0.0),
+                SpaceSpec("room_l2_a", name="Room A", area_target=20.0, storey_id="L2", storey_elevation=3.0),
+                SpaceSpec("room_l2_b", name="Room B", area_target=16.0, storey_id="L2", storey_elevation=3.0),
+                SpaceSpec("stair_l2", name="Auto Stair L2", category="core", area_target=9.0, storey_id="L2", storey_elevation=3.0),
+            ],
+            adjacencies=[],
+            connections=[],
+        )
+
+        rects = HeuristicSolver(SolverConfig(seed=42, multi_storey_mode=True)).solve(topo)
+        rect_map = {r.space_id: r for r in rects}
+
+        l1 = [rect_map["room_l1_a"], rect_map["room_l1_b"], rect_map["stair_l1"]]
+        l2 = [rect_map["room_l2_a"], rect_map["room_l2_b"], rect_map["stair_l2"]]
+
+        assert min(r.x for r in l1) == pytest.approx(0.0)
+        assert min(r.y for r in l1) == pytest.approx(0.0)
+        assert min(r.x for r in l2) == pytest.approx(0.0)
+        assert min(r.y for r in l2) == pytest.approx(0.0)
+        assert rect_map["stair_l1"].x == pytest.approx(rect_map["stair_l2"].x)
+
 
 class TestOrtoolsSolver:
     def test_solver_config_exposes_multi_storey_mode_flag(self):
         cfg = SolverConfig()
         assert cfg.multi_storey_mode is False
+        assert cfg.single_storey_mode is False
 
     def test_returns_rects_without_overlap(self):
         pytest.importorskip("ortools")

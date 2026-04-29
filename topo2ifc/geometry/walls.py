@@ -99,69 +99,74 @@ def extract_walls(
         Deduplicated wall segments.
     """
     segments: list[WallSegment] = []
-    processed_partitions: set[tuple[str, str, tuple[tuple[float, float], tuple[float, float]]]] = set()
     space_elevations = space_elevations or {}
     if not polygons:
         return []
 
-    # ------------------------------------------------------------------ #
-    # 1) Exterior walls from full building envelope
-    # ------------------------------------------------------------------ #
-    merged = unary_union(list(polygons.values()))
-    boundary = merged.boundary
-    default_elev = min(space_elevations.values()) if space_elevations else 0.0
-    for line in _iter_lines(boundary):
-        if line.length < tol:
-            continue
-        coords = list(line.coords)
-        segments.append(
-            WallSegment(
-                x1=coords[0][0],
-                y1=coords[0][1],
-                x2=coords[-1][0],
-                y2=coords[-1][1],
-                thickness=wall_thickness,
-                height=wall_height,
-                is_exterior=True,
-                elevation=default_elev,
-            )
-        )
+    grouped: dict[float, dict[str, Polygon]] = {}
+    for sid, poly in polygons.items():
+        elev = round(space_elevations.get(sid, 0.0), 3)
+        grouped.setdefault(elev, {})[sid] = poly
 
-    # ------------------------------------------------------------------ #
-    # 2) Partition walls from shared boundaries
-    # ------------------------------------------------------------------ #
-    ids = list(polygons.keys())
-    for i in range(len(ids)):
-        for j in range(i + 1, len(ids)):
-            sid = ids[i]
-            oid = ids[j]
-            sb = shared_boundary(polygons[sid], polygons[oid], tol=tol)
-            for line in _iter_lines(sb):
-                if line.length < tol:
-                    continue
-                coords = list(line.coords)
-                p1 = (round(coords[0][0], 6), round(coords[0][1], 6))
-                p2 = (round(coords[-1][0], 6), round(coords[-1][1], 6))
-                key = (sid, oid, tuple(sorted([p1, p2])))
-                if key in processed_partitions:
-                    continue
-                processed_partitions.add(key)
-                segments.append(
-                    WallSegment(
-                        x1=coords[0][0],
-                        y1=coords[0][1],
-                        x2=coords[-1][0],
-                        y2=coords[-1][1],
-                        thickness=wall_thickness,
-                        height=wall_height,
-                        is_exterior=False,
-                        space_id=sid,
-                        shared_with=oid,
-                        elevation=min(
-                            space_elevations.get(sid, 0.0),
-                            space_elevations.get(oid, 0.0),
-                        ),
-                    )
+    for elev, group_polys in grouped.items():
+        processed_partitions: set[
+            tuple[str, str, tuple[tuple[float, float], tuple[float, float]]]
+        ] = set()
+
+        # ------------------------------------------------------------------ #
+        # 1) Exterior walls from storey envelope
+        # ------------------------------------------------------------------ #
+        merged = unary_union(list(group_polys.values()))
+        boundary = merged.boundary
+        for line in _iter_lines(boundary):
+            if line.length < tol:
+                continue
+            coords = list(line.coords)
+            segments.append(
+                WallSegment(
+                    x1=coords[0][0],
+                    y1=coords[0][1],
+                    x2=coords[-1][0],
+                    y2=coords[-1][1],
+                    thickness=wall_thickness,
+                    height=wall_height,
+                    is_exterior=True,
+                    elevation=elev,
                 )
+            )
+
+        # ------------------------------------------------------------------ #
+        # 2) Partition walls from shared boundaries (same storey only)
+        # ------------------------------------------------------------------ #
+        ids = list(group_polys.keys())
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                sid = ids[i]
+                oid = ids[j]
+                sb = shared_boundary(group_polys[sid], group_polys[oid], tol=tol)
+                for line in _iter_lines(sb):
+                    if line.length < tol:
+                        continue
+                    coords = list(line.coords)
+                    p1 = (round(coords[0][0], 6), round(coords[0][1], 6))
+                    p2 = (round(coords[-1][0], 6), round(coords[-1][1], 6))
+                    key = (sid, oid, tuple(sorted([p1, p2])))
+                    if key in processed_partitions:
+                        continue
+                    processed_partitions.add(key)
+                    segments.append(
+                        WallSegment(
+                            x1=coords[0][0],
+                            y1=coords[0][1],
+                            x2=coords[-1][0],
+                            y2=coords[-1][1],
+                            thickness=wall_thickness,
+                            height=wall_height,
+                            is_exterior=False,
+                            space_id=sid,
+                            shared_with=oid,
+                            elevation=elev,
+                        )
+                    )
 
     return segments

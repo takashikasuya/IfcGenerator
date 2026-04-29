@@ -173,3 +173,87 @@ AI agents must read this file before starting work and mark each task `[x]` when
 - [x] Add fixtures for `2-storey-with-stair`, `6-storey-with-elevator`, and `multi-core-highrise` scenarios.
 - [x] Add regression tests proving existing single-storey layouts are unchanged (golden bbox/similarity checks).
 - [x] Add performance benchmarks and acceptance criteria (solve time, overlap violations, circulation coverage) and document rollout gates.
+
+## Phase 7 – Stair core auto-completion
+
+### 7-1 Auto-supplement stair room when missing in multi-storey topology
+- [x] Add a regression test that verifies missing stair room/core in multi-storey input is automatically supplemented.
+- [x] Implement CLI pre-validation supplementation that injects stair-core `SpaceSpec`/`VerticalCoreSpec` entries when none exist.
+
+### 7-2 Fix CLI multi-storey regression and sample consistency
+- [x] Add regression tests for CLI default multi-storey output and optional single-storey mode behavior.
+- [x] Fix CLI pipeline so single-storey filtering is applied only when explicitly enabled.
+- [x] Refine stair auto-supplement targets to avoid adding stairs for storeys without extracted spaces.
+- [x] Fix `sample/sample.ttl` storey/room references so multi-storey sample data is internally consistent.
+
+### 7-3 Multi-storey stacked layout consistency and stair visibility
+- [x] Add regression tests proving multi-storey CLI output includes stair elements for auto-supplemented cores.
+- [x] Enable multi-storey solver/export behavior automatically when effective storey count is 2+.
+- [x] Make heuristic solver solve storeys floor-wise and stack them in shared XY coordinates.
+- [x] Allow layout overlap validation across different storeys while preserving same-storey overlap checks.
+
+### 7-4 Resolve interior voids and missing exterior walls in stacked output
+- [x] Ensure wall extraction runs per storey elevation so exterior envelopes are formed for each floor.
+- [x] Prevent sparse small-floor compact packing from creating avoidable interior voids.
+- [x] Add regression tests for per-storey wall assignment and sparse three-room shelf layout.
+
+### 7-5 Align slab/roof footprint and eliminate slab area padding
+- [x] Export slab footprints as true polygon profiles (not bounding rectangles).
+- [x] Export roof footprints from the same slab polygons so slab/roof size matches.
+- [x] Remove slab `envelope` fallback and emit per-component slabs for disconnected same-floor footprints.
+- [x] Add regression tests for slab area preservation and roof/slab footprint area consistency.
+
+### 7-6 Rectangularize slab footprint while keeping roof/slab consistency
+- [x] Rectangularize per-storey slab footprints using minimal enclosing rectangles.
+- [x] Keep roof generation strictly tied to the same slab polygons.
+- [x] Update/extend tests to verify rectangular slab behavior and roof/slab footprint consistency.
+
+### 7-7 Reduce sparse-layout voids while preserving roof/slab match
+- [x] Improve sparse layout placement so preplaced cores do not create a large empty bottom band.
+- [x] Add regression tests for sparse core layout fill ratio and roof/slab profile-coordinate matching.
+
+### 7-8 Treat stairs as spaces and improve layout aspect ratio
+- [x] Stop exporting stair spaces as `IfcStair`; represent them via `IfcSpace` only.
+- [x] Improve sparse/disconnected layout packing to avoid highly elongated floor plates.
+- [x] Update vertical-circulation and CLI tests for the new stair representation.
+
+### 7-9 Keep stair rooms on slabs and reduce residual sparse voids
+- [x] Restrict slab shaft openings to elevator cores so stair rooms remain on slabs.
+- [x] Rebalance sparse grid candidate scoring to prioritize high fill ratio while capping aspect ratio.
+- [x] Update regression tests for stair-only fixtures and sparse layout fill improvements.
+
+### 7-10 Reduce slab voids and align roof dimensions
+- [x] Avoid excessive slab padding by emitting footprint components and falling back from rectangularization when fill is poor.
+- [x] Align roof thickness with slab thickness to avoid ceiling/slab size mismatch.
+- [x] Add regression tests for slab void reduction and roof/slab thickness consistency.
+
+### 7-11 Normalize slab area across storeys
+- [x] Normalize multi-storey slab footprints to a common building footprint so slab areas match per floor.
+- [x] Add regression tests to verify equal slab footprint area across storeys.
+
+---
+
+## Phase 8 – Slab tight per-storey footprint (void elimination)
+
+### 8-1 Replace cross-storey slab normalization with per-storey tight footprint
+- [x] Remove the multi-storey footprint normalization branch in `topo2ifc/geometry/slabs.py` so each storey's slab follows its own room union (rectangularized only when fill ratio ≥ 0.9).
+- [x] Update unit test to assert per-storey slabs differ in area when room layouts differ (`tests/test_geometry_slabs.py::test_extract_slabs_uses_tight_per_storey_footprint`).
+- [x] Replace the equal-area multi-storey end-to-end test with a per-storey-room-union coverage assertion (`tests/test_end_to_end.py::TestMultiStoreyEndToEnd::test_two_storey_slab_areas_match_per_storey_room_union`).
+- [x] Fix `sample/sample.ttl` storey/room references so multi-storey sample data is internally consistent (3F with Room301-303, was 4F with dangling references).
+
+### 8-2 Lock per-storey-tight slab behavior via CLI regression test
+- [x] Add CLI-level regression test asserting each storey slab area is bounded (no excessive padding) and slab areas differ across storeys with different room counts (`tests/test_end_to_end.py::TestCliPipeline::test_cli_per_storey_slab_no_excessive_padding`).
+
+### 8-3 Optional stair shaft openings (CLI flag)
+- [x] Add `SolverConfig.open_stair_shafts: bool = False` so stair cores can optionally cut shaft openings through slabs (default off keeps existing behavior).
+- [x] Extend exporter so when the flag is on, stair cores produce both `IfcStair` elements and slab `IfcOpeningElement` voids alongside elevators.
+- [x] Add CLI flag `--open-stair-shafts` and wire it to `SolverConfig.open_stair_shafts`.
+- [x] Add regression test asserting `--open-stair-shafts` produces ≥1 `IfcStair` and ≥1 `IfcOpeningElement` (`tests/test_end_to_end.py::TestCliPipeline::test_cli_open_stair_shafts_emits_stair_and_openings`).
+
+### 8-4 Fix door extraction for shared rectangle edges
+- [x] Replace buffered-boundary intersection in `geometry/doors.py::_find_door_position` with direct boundary intersection (the buffered version reduced shared edges to corner points, suppressing every door for axis-aligned rectangles).
+- [x] Enrich `sample/sample.ttl` with `bot:adjacentElement` + `topo:connectedTo` declarations for representative room pairs.
+- [x] Add CLI regression test asserting at least one `IfcDoor` is produced for `minimal.ttl` (`tests/test_end_to_end.py::TestCliPipeline::test_cli_emits_doors_for_connected_pairs`).
+
+### 8-5 Document stair representation gating
+- [x] Update `AGENTS.md` operating principles to record the `IfcStair` vs `IfcSpace` rule (default IfcSpace; IfcStair only with `open_stair_shafts=True`), resolving the PLANS 6-4 / 7-8 contradiction.

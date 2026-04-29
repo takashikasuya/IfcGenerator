@@ -89,18 +89,28 @@ def _find_door_position(
     tol: float,
 ) -> Optional[tuple[float, float, float]]:
     """Return (cx, cy, angle_deg) for the door, or None if no shared boundary."""
-    inter = poly_a.buffer(tol).boundary.intersection(poly_b.buffer(tol).boundary)
-    if inter.is_empty:
-        return None
+    # Direct boundary intersection captures shared edges as LineStrings.
+    # Falling back to a small buffer only on Point/empty results lets us
+    # tolerate near-touching rectangles whose edges are not exactly aligned.
+    inter = poly_a.boundary.intersection(poly_b.boundary)
+    if inter.is_empty or inter.geom_type in ("Point", "MultiPoint"):
+        inter = poly_a.intersection(poly_b.buffer(tol)).boundary.intersection(
+            poly_b.boundary
+        )
+        if inter.is_empty or inter.geom_type in ("Point", "MultiPoint"):
+            return None
 
-    # Use the longest intersection segment
     if hasattr(inter, "geoms"):
-        segments = list(inter.geoms)
-        segment = max(segments, key=lambda s: getattr(s, "length", 0))
+        segments = [g for g in inter.geoms if g.geom_type == "LineString"]
+        if not segments:
+            return None
+        segment = max(segments, key=lambda s: s.length)
     else:
         segment = inter
+        if segment.geom_type != "LineString":
+            return None
 
-    if not hasattr(segment, "length") or segment.length < door_width:
+    if segment.length < door_width:
         return None
 
     mid = segment.interpolate(0.5, normalized=True)

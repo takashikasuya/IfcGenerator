@@ -20,7 +20,12 @@ from typing import Optional
 from topo2ifc.config import SolverConfig
 from topo2ifc.layout.solver_base import LayoutSolverBase
 from topo2ifc.topology.graph import TopologyGraph
-from topo2ifc.topology.model import LayoutRect, SpaceCategory
+from topo2ifc.topology.model import (
+    AdjacencyEdge,
+    ConnectionEdge,
+    LayoutRect,
+    SpaceCategory,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +43,26 @@ class HeuristicSolver(LayoutSolverBase):
     def solve(self, topo: TopologyGraph) -> list[LayoutRect]:
         if len(topo) == 0:
             return []
+        if self.config.multi_storey_mode:
+            return self._solve_multi_storey(topo)
+        return self._solve_single_storey(topo)
+
+    def _solve_single_storey(self, topo: TopologyGraph) -> list[LayoutRect]:
+        if len(topo) == 0:
+            return []
 
         order = self._bfs_order(topo)
         order, preplaced = self._preplace_vertical_cores(topo, order)
         y_offset = max((r.height for r in preplaced), default=0.0)
         sparse_topology = not topo.adjacent_pairs() and not topo.connected_pairs()
         if sparse_topology:
+            # For sparse/disconnected layouts, include core spaces in the same
+            # grid optimization to avoid large void bands around a preplaced
+            # core strip.
+            if preplaced:
+                order = [r.space_id for r in preplaced] + order
+                preplaced = []
+                y_offset = 0.0
             rects = self._compact_grid_placement(topo, order, y_offset=y_offset)
         else:
             rects = self._initial_placement(topo, order, y_offset=y_offset)
@@ -58,6 +77,47 @@ class HeuristicSolver(LayoutSolverBase):
                 r.y = 0.0
                 r.height = height
         return rects
+
+    def _solve_multi_storey(self, topo: TopologyGraph) -> list[LayoutRect]:
+        """Solve each storey independently, then stack them in shared XY."""
+        groups: dict[tuple[str, float], list[str]] = {}
+        for spec in topo.spaces:
+            elev = spec.storey_elevation if spec.storey_elevation is not None else 0.0
+            sid = spec.storey_id or f"__elev_{elev:.3f}"
+            groups.setdefault((sid, elev), []).append(spec.space_id)
+
+        if len(groups) <= 1:
+            return self._solve_single_storey(topo)
+
+        all_adj = set(topo.adjacent_pairs())
+        all_conn = set(topo.connected_pairs())
+        merged: list[LayoutRect] = []
+
+        for _, space_ids in sorted(groups.items(), key=lambda it: (it[0][1], it[0][0])):
+            sid_set = set(space_ids)
+            storey_spaces = [topo.get_space(sid) for sid in space_ids]
+            storey_adj = [
+                AdjacencyEdge(space_a=a, space_b=b)
+                for a, b in all_adj
+                if a in sid_set and b in sid_set
+            ]
+            storey_conn = [
+                ConnectionEdge(space_a=a, space_b=b)
+                for a, b in all_conn
+                if a in sid_set and b in sid_set
+            ]
+            storey_topo = TopologyGraph.from_parts(storey_spaces, storey_adj, storey_conn)
+            rects = self._solve_single_storey(storey_topo)
+            if not rects:
+                continue
+            min_x = min(r.x for r in rects)
+            min_y = min(r.y for r in rects)
+            for r in rects:
+                r.x = round(r.x - min_x, 4)
+                r.y = round(r.y - min_y, 4)
+            merged.extend(rects)
+
+        return merged
 
     # ------------------------------------------------------------------ #
     # Step 1 – BFS ordering (corridor / entrance nodes first)
@@ -280,21 +340,45 @@ class HeuristicSolver(LayoutSolverBase):
         dims: dict[str, tuple[float, float]] = {}
         for sid in order:
             area = topo.get_space(sid).effective_area_target
-            w, h = self._initial_dims(area)
+            # Sparse/disconnected layouts pack better with near-square starting
+            # dimensions than with the default elongated ratio.
+            w, h = self._initial_dims(area, aspect_ratio=1.0)
             w = max(grid, round(w / grid) * grid)
             h = max(grid, round(h / grid) * grid)
             dims[sid] = (w, h)
 
-        n_cols = max(1, math.ceil(math.sqrt(len(order))))
-        rows = [order[i:i + n_cols] for i in range(0, len(order), n_cols)]
+        best_rows: list[list[str]] = []
+        best_score = float("inf")
+        has_core = any(self._is_vertical_core(topo.get_space(sid)) for sid in order)
+        max_aspect = 3.0 if has_core else 2.0
+        for n_cols in range(1, len(order) + 1):
+            rows = [order[i:i + n_cols] for i in range(0, len(order), n_cols)]
+            row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
+            row_heights = [max(dims[sid][1] for sid in row) for row in rows]
+            total_w = max(row_widths) if row_widths else 0.0
+            total_h = sum(row_heights)
+            if total_w <= 0.0 or total_h <= 0.0:
+                continue
+            aspect = max(total_w, total_h) / min(total_w, total_h)
+            if aspect > max_aspect:
+                continue
+            # Prefer near-square footprint, then better fill ratio.
+            fill = sum(dims[sid][0] * dims[sid][1] for sid in order) / (total_w * total_h)
+            score = 0.10 * abs(aspect - 1.0) + 1.0 * (1.0 - fill)
+            if score < best_score:
+                best_score = score
+                best_rows = rows
+
+        if not best_rows:
+            best_rows = [order]
+        rows = best_rows
         row_widths = [sum(dims[sid][0] for sid in row) for row in rows]
         row_heights = [max(dims[sid][1] for sid in row) for row in rows]
-        max_row_w = max(row_widths) if row_widths else 0.0
 
         rects: list[LayoutRect] = []
         y_cursor = y_offset
-        for row, row_w, row_h in zip(rows, row_widths, row_heights):
-            x_cursor = (max_row_w - row_w) / 2.0
+        for row, _, row_h in zip(rows, row_widths, row_heights):
+            x_cursor = 0.0
             for sid in row:
                 w, h = dims[sid]
                 rects.append(

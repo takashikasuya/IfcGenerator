@@ -31,6 +31,7 @@
 - **Configuration over code**: Geometric defaults (wall height, slab thickness, etc.) belong in `Config` / YAML; never hard-code them in geometry helpers.
 - **Solver abstraction**: Layout solvers implement a common interface (`solve(topo) -> list[LayoutRect]`). Do not call solver internals from outside `topo2ifc/layout/`.
 - **No side effects in library code**: `cli.py` owns all I/O (file reads/writes, logging setup, `sys.exit`). Library modules must not call `sys.exit` or configure logging.
+- **Stair representation**: Stairs are exported as `IfcSpace` by default. `IfcStair` and slab `IfcOpeningElement` are emitted only when `SolverConfig.open_stair_shafts=True` (CLI: `--open-stair-shafts`). This resolves the historical PLANS 6-4 vs 7-8 conflict — both behaviors coexist via the gate, and `IfcSpace` is always present so spatial containment never breaks.
 
 ## 4. Safety & Security Guardrails
 

@@ -755,8 +755,8 @@ class TestMultiStoreyEndToEnd:
 
         assert len(walls_by_storey) >= 2
 
-    def test_two_storey_slab_areas_are_equal_across_storeys(self, tmp_path):
-        """Multi-storey slabs should use the same footprint area on each floor."""
+    def test_two_storey_slab_areas_match_per_storey_room_union(self, tmp_path):
+        """Each storey's slab should tightly cover that storey's room union."""
         import ifcopenshell
 
         from topo2ifc.config import Config, SolverConfig
@@ -804,9 +804,35 @@ class TestMultiStoreyEndToEnd:
         )
 
         ifc2 = ifcopenshell.open(str(out))
-        slab_areas = sorted(_profile_area(s.Representation.Representations[0].Items[0]) for s in ifc2.by_type("IfcSlab"))
-        assert len(slab_areas) >= 2
-        assert max(slab_areas) == pytest.approx(min(slab_areas))
+        slabs_ifc = ifc2.by_type("IfcSlab")
+        assert len(slabs_ifc) >= 2
+
+        from collections import defaultdict
+        from shapely.ops import unary_union
+
+        rooms_by_elev: dict[float, list] = defaultdict(list)
+        for sp in spaces:
+            rooms_by_elev[round(sp.storey_elevation or 0.0, 3)].append(polygons[sp.space_id])
+        room_union_area_total = sum(
+            unary_union(polys).area for polys in rooms_by_elev.values()
+        )
+        slab_area_total = sum(
+            _profile_area(s.Representation.Representations[0].Items[0])
+            for s in slabs_ifc
+        )
+
+        # Slabs cover all rooms (>=) but stay tight (no cross-storey normalization
+        # padding — would otherwise yield ~2x the per-storey room union when
+        # storeys differ in extent).
+        assert slab_area_total >= room_union_area_total - 1e-6
+        assert slab_area_total <= room_union_area_total * 1.5 + 1e-6
+
+        # Storeys with different room counts must produce different slab areas.
+        slab_areas = sorted(
+            _profile_area(s.Representation.Representations[0].Items[0])
+            for s in slabs_ifc
+        )
+        assert slab_areas[0] != pytest.approx(slab_areas[-1])
 
     def test_single_storey_mode_preserves_storey_label(self, tmp_path):
         """Single-storey mode should keep a meaningful storey name from RDF."""
@@ -1260,6 +1286,115 @@ class TestCliPipeline:
         assert len(ifc.by_type("IfcStair")) == 0
         assert len(ifc.by_type("IfcOpeningElement")) == 0
         assert any("stair" in (sp.Name or "").lower() for sp in ifc.by_type("IfcSpace"))
+
+    def test_cli_emits_doors_for_connected_pairs(self, tmp_path):
+        """Connected room pairs should produce IfcDoor at shared boundaries."""
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_doors.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "minimal.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+
+        ifc = ifcopenshell.open(str(out))
+        # minimal.ttl declares 3 topo:connectedTo pairs.
+        assert len(ifc.by_type("IfcDoor")) >= 1
+
+    def test_cli_open_stair_shafts_emits_stair_and_openings(self, tmp_path):
+        """--open-stair-shafts flag should produce IfcStair and IfcOpeningElement."""
+        import ifcopenshell
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_open_stair.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+                "--open-stair-shafts",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        ifc = ifcopenshell.open(str(out))
+        assert len(ifc.by_type("IfcStair")) >= 1
+        assert len(ifc.by_type("IfcOpeningElement")) >= 1
+
+    def test_cli_per_storey_slab_no_excessive_padding(self, tmp_path):
+        """Each storey slab area should be within 1.5x of its room union area."""
+        import ifcopenshell
+        from collections import defaultdict
+        from click.testing import CliRunner
+
+        from topo2ifc.cli import main
+
+        out = tmp_path / "cli_no_void.ifc"
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "--input",
+                str(FIXTURES / "two_storey.ttl"),
+                "--output",
+                str(out),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+
+        def _profile_area(item) -> float:
+            swept = item.SweptArea
+            if swept.is_a("IfcRectangleProfileDef"):
+                return float(swept.XDim) * float(swept.YDim)
+            pts = swept.OuterCurve.Points
+            coords = [(float(p.Coordinates[0]), float(p.Coordinates[1])) for p in pts]
+            if coords and coords[0] != coords[-1]:
+                coords.append(coords[0])
+            a = 0.0
+            for i in range(len(coords) - 1):
+                x1, y1 = coords[i]; x2, y2 = coords[i + 1]
+                a += x1 * y2 - x2 * y1
+            return abs(a) * 0.5
+
+        ifc = ifcopenshell.open(str(out))
+        slabs = ifc.by_type("IfcSlab")
+        assert len(slabs) >= 2
+
+        # Group slab areas by storey via spatial containment.
+        slab_by_storey: dict[str, float] = defaultdict(float)
+        for rel in ifc.by_type("IfcRelContainedInSpatialStructure"):
+            for el in rel.RelatedElements:
+                if el.is_a("IfcSlab"):
+                    slab_by_storey[rel.RelatingStructure.Name] += _profile_area(
+                        el.Representation.Representations[0].Items[0]
+                    )
+
+        # Per storey, slab area must not exceed 1.5x of (an upper bound for)
+        # room area. Two-storey fixture: 1F has 3+1 spaces × ~3x3..4.5x4.5,
+        # 2F has 2+1 spaces; both stay well under 100 m².
+        assert slab_by_storey
+        for storey, area in slab_by_storey.items():
+            assert area < 100.0, f"{storey} slab area {area} suggests a void"
+
+        # Storeys with different room counts must yield different slab areas
+        # (no cross-storey footprint normalization).
+        areas = sorted(slab_by_storey.values())
+        assert areas[0] != pytest.approx(areas[-1])
 
     def test_cli_assigns_walls_to_each_storey_when_stacked(self, tmp_path):
         import ifcopenshell

@@ -62,28 +62,6 @@ def extract_slabs(
             continue
         merged_by_elev[elev] = merged
 
-    # For multi-storey outputs, normalize all floors to a common footprint so
-    # slab areas remain consistent across storeys.
-    if len(merged_by_elev) >= 2:
-        common = unary_union(list(merged_by_elev.values()))
-        common_components = list(getattr(common, "geoms", [common]))
-        normalized_polys = [
-            _select_component_polygon(component)
-            for component in common_components
-            if not component.is_empty
-        ]
-        for elev in sorted(merged_by_elev):
-            for idx, slab_poly in enumerate(normalized_polys):
-                slabs.append(
-                    SlabSpec(
-                        space_id=f"__floor__{elev:.3f}_{idx}",
-                        polygon=slab_poly,
-                        elevation=elev,
-                        thickness=slab_thickness,
-                    )
-                )
-        return slabs
-
     for elev, merged in merged_by_elev.items():
         components = list(getattr(merged, "geoms", [merged]))
         for idx, component in enumerate(components):

@@ -169,6 +169,7 @@ def _auto_supplement_stair_cores(
 @click.option("--seed", default=42, show_default=True, help="Random seed for reproducibility")
 @click.option("--debug", "debug_dir", default=None, help="Directory for debug outputs (layout.json, .geojson, report)")
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
+@click.option("--open-stair-shafts", is_flag=True, help="Cut vertical shaft openings through slabs at stair cores (in addition to elevator cores) and export IfcStair elements")
 def main(
     input_path: str,
     output_path: str,
@@ -177,6 +178,7 @@ def main(
     seed: int,
     debug_dir: Optional[str],
     verbose: bool,
+    open_stair_shafts: bool,
 ) -> None:
     """Generate an IFC4 model from an RDF topology description."""
     if verbose:
@@ -189,6 +191,8 @@ def main(
         cfg = Config.default()
     cfg.solver.solver = solver
     cfg.solver.seed = seed
+    if open_stair_shafts:
+        cfg.solver.open_stair_shafts = True
     if debug_dir:
         cfg.debug_output_dir = Path(debug_dir)
         cfg.debug_output_dir.mkdir(parents=True, exist_ok=True)

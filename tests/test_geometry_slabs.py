@@ -40,7 +40,7 @@ def test_extract_slabs_groups_by_elevation():
     assert {s.elevation for s in slabs} == {0.0, 3.0}
 
 
-def test_extract_slabs_normalizes_multi_storey_footprint_area():
+def test_extract_slabs_uses_tight_per_storey_footprint():
     polygons = {
         "l1_a": box(0.0, 0.0, 4.0, 3.0),  # 12.0
         "l2_a": box(0.0, 0.0, 3.0, 3.0),  # 9.0
@@ -53,5 +53,6 @@ def test_extract_slabs_normalizes_multi_storey_footprint_area():
         by_elev[slab.elevation] += slab.polygon.area
 
     assert set(by_elev.keys()) == {0.0, 3.0}
-    assert by_elev[0.0] == by_elev[3.0]
-    assert by_elev[0.0] >= 12.0
+    assert by_elev[0.0] == 12.0
+    assert by_elev[3.0] == 9.0
+    assert by_elev[0.0] != by_elev[3.0]

@@ -181,9 +181,11 @@ class IfcExporter:
 
         # ---- Vertical circulation openings/elements ------------------ #
         if self.cfg.solver.multi_storey_mode:
+            open_stair = bool(getattr(self.cfg.solver, "open_stair_shafts", False))
             core_rects = self._collect_vertical_core_rects(spaces, rect_by_id)
+            shaft_types = {"elevator"} | ({"stair"} if open_stair else set())
             for core_type, _, rect, spec in core_rects:
-                if core_type != "elevator":
+                if core_type not in shaft_types:
                     continue
                 ifc_elem = self._create_vertical_circulation_element(core_type, spec, rect, body_ctx)
                 ifcopenshell.api.run(
@@ -194,7 +196,7 @@ class IfcExporter:
                 )
 
             opening_map = self._shaft_openings_from_core_rects(
-                [item for item in core_rects if item[0] == "elevator"]
+                [item for item in core_rects if item[0] in shaft_types]
             )
             opening_errors = validate_shaft_openings(opening_map)
             if opening_errors:
